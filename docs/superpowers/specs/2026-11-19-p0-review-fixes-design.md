@@ -20,12 +20,12 @@ Today `RegisterResponse.sessionToken` is always `''`, `heartbeat` trusts the `x-
 - `heartbeat` and `createWriteGrant` require metadata `x-cmdhub-session`. Unknown or superseded token → `UNAUTHENTICATED`. In mTLS mode the peer cert fingerprint must also equal the session's fingerprint.
 - The node ID used by these calls is taken from the session, never from headers or request fields (`WriteGrantRequest.nodeId` is ignored).
 - Heartbeat `end`/`error` call `onNodeDisconnected` only if the stream's session is still the current generation for that node, and at most once per stream. This fixes the race where an old stream's late `error` detaches a freshly re-registered node.
-- Heartbeat rejection uses a proper server-side status (`call.destroy` with a status error), not `call.emit('error', …)`.
+- Heartbeat rejection emits a status error on the stream (`call.emit('error', {code, details})`, which grpc-js turns into the call status) and does not also call `call.end()`.
 
 ### A2. Register validates identity and state
 
 - `req.nodeId !== req.manifest.nodeId` → `INVALID_ARGUMENT`; nothing attached.
-- Node state `PENDING` → token and fingerprint are still verified, the response carries `assignedState = PENDING` and a session token, but the manifest is **not** attached and `onNodeRegistered` is not called. Only `ACTIVE` nodes enter routing.
+- Node state `PENDING` → token and fingerprint are still verified and the response carries `assignedState = PENDING`, but **no session token** is issued, the manifest is **not** attached and `onNodeRegistered` is not called. The node does not start a heartbeat; it retries Register (see B1). Only `ACTIVE` nodes enter routing.
 - A manifest rejected by the aggregator no longer calls `registry.deregister` (which permanently disabled the node). Register returns `FAILED_PRECONDITION` and the node stays in its current state; the operator fixes the manifest and restarts.
 
 ### A3. `replace` reaches the aggregator
@@ -45,8 +45,8 @@ Nodes already have CA-signed certs from `npx cmd-hub node-add`.
 
 ### A5. Write-grant limits
 
-- `createWriteGrant` caps `maxBytes` at `files.maxGrantBytes` (config, default 100 MiB) and rejects larger requests with `INVALID_ARGUMENT`.
-- Grant validity becomes `files.grantTtlSeconds` (default 600) instead of the hard-coded 60 s. A grant is valid if the upload **started** before expiry; bytes already received are not rejected after the fact.
+- `createWriteGrant` caps `maxBytes` at `grpc.maxGrantBytes` (config, default 100 MiB): larger requests are rejected with `INVALID_ARGUMENT`, and `0` (unset) means the cap.
+- Grant validity becomes `gridfs.grantTtlSeconds` (default 600) instead of the hard-coded 60 s. A grant is valid if the upload **started** before expiry; bytes already received are not rejected after the fact.
 - Expired, unused grants are swept from memory every minute.
 
 ## B. Node lifecycle
@@ -71,7 +71,11 @@ Attach the `"done"` listener (`once`) **before** calling `terminate()`; terminat
 
 ### C4. Argument defaults applied
 
-`unflattenArgs` (node side) and `CBParser.effectiveValues` (hub side) fill unset leaves from `leaf.default`. A `required` leaf with a default counts as satisfied for `countRequiredLeaves`/`isAllArgsPassed` and builder compilation.
+Leaf defaults are the lowest-priority layer, below everything a user typed or saved:
+
+- one-shots: `bindArgsForSpec` calls `unflattenArgs(tree, flat, { applyDefaults: true })`;
+- services: `BaseCommandService` merges `leafDefaults(tree)` underneath `defaultData`, account, session and input layers (filling them as input would override saved values);
+- hub side: a `required` leaf with a default counts as satisfied in `countRequiredLeaves`/`isAllArgsPassed` and in `CBParser`'s required-read check.
 
 ### C5. `@CmdArg` metadata leak into parent classes
 
@@ -85,18 +89,18 @@ The decorator reads its bag with own-metadata only (`Reflect.getOwnMetadata`) an
 
 - Dashboard registration, log-writer seeding and the event loop run inside one `try/finally` that always closes the log writer and detaches/removes the dashboard it registered.
 - `removeDashboard` only removes the entry if it is still the same dashboard instance, so concurrent runs of the same command by one user don't remove each other's dashboard.
-- A cancel received before the node confirms `createService` is remembered and sent as soon as the run handle exists.
+- Node side (`invoke-server.ts`): a cancel message or stream end/error that arrives while `executor.createService` is still pending is remembered; once the service exists it is terminated instead of started.
 
 ### C8. Small cleanups in `dispatcher.ts`
 
-Move imports to the top; drop the duplicate `CommandInvoker` getter (keep `RemoteInvoker`); type `toRegister` so the 22 `as any` casts go away; use the transport `ManifestAggregator` interface instead of the inline structural type; `isAllArgsPassed` returns `false` (not `true`) for unknown commands.
+Move imports to the top; drop the duplicate `CommandInvoker` getter (keep `RemoteInvoker`); type `toRegister` so the 22 `as any` casts go away; use the transport `ManifestAggregator` type (via `Pick`) instead of the inline structural type.
 
 ## D. Packaging and dead code
 
 - Declare what each package imports and drop what it doesn't. Verified with `depcheck` per package during implementation. Known so far:
   - `@cmd-hub/core`: add `zod`; remove unused runtime deps (`axios`, `cheerio`, `download`, `ngrok`, `express`, `qs`, `glob`, `async-lock`, `http-status`, `mime-types`, `node-forge`, `bcryptjs`, `commander`, `ts-command-line-args`, `find-process`, `fuzzy`, `superstruct`, `events`, and their `@types/*`); move `typescript` to dev.
   - `@cmd-hub/node`: remove `mongoose`.
-- `.npmrc` keeps `node-linker=hoisted` for now, but CI runs a check that fails on undeclared imports so the hoisting can't hide them again.
+- `.npmrc` keeps `node-linker=hoisted` for now, but a new `pnpm run check:deps` script (depcheck per workspace) fails on undeclared imports so the hoisting can't hide them again. The repo has no CI yet; the script is run as part of `pnpm run test`.
 - Remove internal, unexported, unreferenced files: `packages/common/src/utils/math/misc.ts`, `packages/core/src/ui/command-processor/msg-bonder/borders.ts`, `plugins/storage/mongo/src/models/session-log.model.ts`, `plugins/ui/cli/src/utils/bars.ts` — each only after confirming it is not re-exported.
 - `plugins/ui/web` build: `cp -r src/public/. build/src/public/` so rebuilds don't nest `public/public`.
 - CLAUDE.md: add `packages/cli` to the package table; describe the mTLS defaults accurately.
