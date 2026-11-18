@@ -250,8 +250,8 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
         const w = aggregator as Wrappable
         if (w[marker]) return
         const original = aggregator.attach.bind(aggregator)
-        aggregator.attach = (m, uiReqs) => {
-            const result = original(m, uiReqs)
+        aggregator.attach = (...args: Parameters<ManifestAggregator['attach']>) => {
+            const result = original(...args)
             for (const warning of result.warnings) {
                 this._logAttachWarning(warning)
             }
