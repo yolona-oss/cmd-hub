@@ -1,0 +1,803 @@
+import { BaseUI } from '@cmd-hub/core'
+import { MessageType } from '@cmd-hub/core'
+import {
+    CommandPublisher,
+    HistoryRecorder,
+    TELEGRAM_COMMAND_CONSTRAINTS,
+} from '@cmd-hub/core'
+
+import { TelegramUI_BuiltIns, toRegister } from './constants/commands'
+import { TgContext } from "./types"
+import { ITelegramPlugin } from './types/plugin'
+import { TelegramAuthGate } from './auth-gate'
+import type { IAuthGate } from '@cmd-hub/common'
+
+import { LockManager } from '@cmd-hub/common'
+import type { UIFederationRequires } from '@cmd-hub/core'
+import { CmdHubApp } from '@cmd-hub/core'
+
+/** How long Telegraf waits for a single middleware/handler to finish before
+ *  it gives up with `Promise timed out after Nms`. The default is 90s, which
+ *  trips for any handler that synchronously builds a service dashboard (rare
+ *  but real on cold-start with Mongo round-trips). The structural fix is to
+ *  make slow handlers fire-and-forget — see `dispatchAsync` below — but we
+ *  also widen the safety net to 5 min for handlers that legitimately can't
+ *  detach (`replyByCommandResult` while a sync chain runs). */
+const TELEGRAF_HANDLER_TIMEOUT_MS = 5 * 60 * 1000
+import {
+    log,
+    readConfigSlice,
+    CAP_StorageConnection,
+    CAP_ServiceStore,
+    CAP_HttpAgent,
+    layoutCommonKeyboard,
+    layoutBuilderKeyboard,
+    type MessageHistoryInput,
+    type AppLike,
+} from '@cmd-hub/common'
+import { registerTelegramRenderers } from './ui-message-renderers'
+import { chunkForTelegram } from './chunk'
+
+import crypto from 'crypto'
+import type { Agent } from 'http'
+import * as telegraf from 'telegraf'
+import chalk from 'chalk'
+import { anyToString } from '@cmd-hub/common'
+import { IUICommandProcessed } from '@cmd-hub/core'
+import { InlineKeyboardButton } from 'telegraf/typings/core/types/typegram'
+import type { ExtraReplyMessage, ExtraEditMessageText } from 'telegraf/typings/telegram-types'
+import { UiUnicodeSymbols, handleCalibrationCallback } from '@cmd-hub/core'
+import type { MessageOptions } from '@cmd-hub/common'
+import { z } from 'zod'
+
+function fromTgContext(ctx: TgContext): MessageHistoryInput {
+    return {
+        chatId: ctx.chat!.id,
+        userId: ctx.from!.id,
+        text: ctx.text ?? "",
+        messageId: ctx.message!.message_id,
+    }
+}
+
+import { CmdDispatcher, IHandleResult } from '@cmd-hub/core'
+import { IBaseMarkup, IMarkupOption } from '@cmd-hub/core'
+
+import { auth_cb_prefix } from './constants/callback'
+
+export class TelegramUI extends BaseUI<TgContext> {
+    static UserIdFromCtx(ctx: TgContext): string {
+        const id = String(ctx.manager.userId)
+        if (!id || id.length == 0) {
+            throw new Error(`${this.caller.name}:=>:${this.name }: Cannot get user id from ctx: ${JSON.stringify(ctx, null, 2)}`)
+        }
+        return id
+    }
+
+    public bot!: telegraf.Telegraf<TgContext>
+    public dispatcher!: CmdDispatcher<TgContext>
+    private isActive: boolean = false
+    private publisher!: CommandPublisher<TgContext>
+    private historyRecorder!: HistoryRecorder
+    private authGate?: IAuthGate<TgContext, TgContext> & Partial<TelegramAuthGate>
+
+    /** Override the default join-request gate. Plug in a custom implementation
+     *  (OAuth, magic-link, etc.) before `Initialize()`. To keep the default
+     *  callback wiring intact, the gate may also expose
+     *  `onSendJoinRequestToAdmin` / `onApproveJoinRequest` / `onRejectJoinRequest`. */
+    setAuthGate(gate: IAuthGate<TgContext, TgContext> & Partial<TelegramAuthGate>): this {
+        this.authGate = gate
+        return this
+    }
+
+    private requireAuthGate(callerName: string) {
+        return this.requireSlice(this.authGate, callerName, 'authGate')
+    }
+
+    readonly federationRequires: UIFederationRequires = {
+        essential: [CAP_StorageConnection, CAP_ServiceStore],
+        supported: [],
+    }
+
+    readonly namespace = 'telegram' as const
+    readonly schema = z.object({
+        botToken: z.string().min(1),
+        botName: z.string().min(1).default('CmdHub'),
+        primaryAdminId: z.union([z.string(), z.number()]),
+        adminUserIds: z.array(z.union([z.string(), z.number()])).default([]),
+    })
+
+    private tgConfig: z.infer<TelegramUI['schema']> | null = null
+
+    public requireTgConfig(callerName: string): z.infer<TelegramUI['schema']> {
+        return this.requireSlice(this.tgConfig, callerName, 'tgConfig')
+    }
+
+    /** Parameterless form is preferred; the back-compat constructor lets you
+     *  bootstrap without CmdHubApp by passing token + dispatcher. */
+    constructor(
+        botToken?: string,
+        dispatcher?: CmdDispatcher<TgContext>,
+    ) {
+        super()
+        if (botToken) {
+            this.bot = new telegraf.Telegraf<TgContext>(botToken, { handlerTimeout: TELEGRAF_HANDLER_TIMEOUT_MS })
+        }
+        if (dispatcher) {
+            this.dispatcher = dispatcher
+        }
+    }
+
+    async onAppAttach(app: AppLike): Promise<void> {
+        const cfg = readConfigSlice(app, this)
+        this.tgConfig = cfg
+        // Register Telegram-HTML renderers for every framework builtin so
+        // text/markdown/code/list/kv/link arrive as styled HTML rather
+        // than the framework's plain-text fallback. Replaces the
+        // `text`/`code` defaults seeded at useUI() time.
+        if (app instanceof CmdHubApp) {
+            registerTelegramRenderers(app.uiMessageRegistryFor(this))
+        }
+        if (!this.bot) {
+            // If a ProxyMiddleware published an HTTP agent, route api.telegram.org through it.
+            const agent = app.get(CAP_HttpAgent) as Agent | undefined
+            const tgOpts: Partial<telegraf.Telegraf.Options<TgContext>> = {
+                handlerTimeout: TELEGRAF_HANDLER_TIMEOUT_MS,
+                ...(agent ? { telegram: { agent } } : {}),
+            }
+            this.bot = new telegraf.Telegraf<TgContext>(cfg.botToken, tgOpts)
+        }
+        if (!this.dispatcher) {
+            this.dispatcher = new CmdDispatcher<TgContext>()
+        }
+        const repos = this.attachReposFromApp(app)
+        this.historyRecorder = new HistoryRecorder(repos)
+        if (!this.authGate) {
+            this.authGate = new TelegramAuthGate(this)
+        }
+        this.publisher = new CommandPublisher<TgContext>(
+            this.dispatcher,
+            // Reuse the dispatcher's already-built per-command trees
+            // instead of rebuilding from each registration's `args` class.
+            () => TelegramUI_BuiltIns.map(toRegister).map(r => {
+                const entry = this.dispatcher.tryGetInvokable(r.command.command)
+                return {
+                    command: r.command.command,
+                    description: r.command.description,
+                    argsTree: entry?.argsTree ?? this.dispatcher.getCommandTree(r.command.command)!,
+                }
+            }),
+            TELEGRAM_COMMAND_CONSTRAINTS,
+        )
+        // Plugins register their commands while the dispatcher is still mutable.
+        await this.dispatcherSetupPlugins()
+        // Must finish before CmdHubApp's per-UI capability validator runs.
+        if (!this.dispatcher.isInitialized()) {
+            this.dispatcher.done()
+        }
+    }
+
+    max_message_width() {
+        return 72
+    }
+
+    protected async sendMessageImpl(user_id: string, message: string, mk_opts?: IMarkupOption[], options?: MessageOptions): Promise<string> {
+        const extra: Partial<ExtraReplyMessage> = {}
+        if (mk_opts) {
+            extra.reply_markup = { inline_keyboard: this.createCommonKeyboard(mk_opts) }
+        }
+        if (options?.parseMode) {
+            extra.parse_mode = options.parseMode
+        }
+        // Telegram hard-limits 4096 chars/message. Split overlong messages;
+        // markup + parse mode ride the LAST chunk so subsequent edits
+        // (which target the returned id) update the part with buttons.
+        const chunks = chunkForTelegram(message)
+        let lastId = ''
+        for (let i = 0; i < chunks.length; i++) {
+            const isLast = i === chunks.length - 1
+            const chunkExtra = isLast ? extra : (options?.parseMode ? { parse_mode: options.parseMode } : {})
+            const sent = await this.bot.telegram.sendMessage(
+                user_id,
+                chunks[i],
+                Object.keys(chunkExtra).length > 0 ? chunkExtra : undefined,
+            )
+            lastId = String(sent.message_id)
+        }
+        return lastId
+    }
+
+    protected async editMessageImpl(user_id: string, message_id: string, message: string, mk_opts?: IMarkupOption[], options?: MessageOptions): Promise<void> {
+        const extra: Partial<ExtraEditMessageText> = {}
+        if (mk_opts) {
+            extra.reply_markup = { inline_keyboard: this.createCommonKeyboard(mk_opts) }
+        }
+        if (options?.parseMode) {
+            extra.parse_mode = options.parseMode
+        }
+        await this.bot.telegram.editMessageText(user_id, Number(message_id), undefined, message, Object.keys(extra).length > 0 ? extra : undefined)
+    }
+
+    protected async deleteMessageImpl(user_id: string, message_id: string): Promise<void> {
+        await this.bot.telegram.deleteMessage(user_id, Number(message_id))
+    }
+
+    /** Deliver a file emitted by a node-side service. Buffers bytes from
+     *  the hub-side `IFileBackend` (capped at the Telegram document limit
+     *  to avoid OOM on accidental huge handles) and sends as a document
+     *  with the original filename. */
+    async onFile(userId: string, handle: import('@cmd-hub/common').FileHandle, bytes: AsyncIterable<Buffer>): Promise<void> {
+        const TELEGRAM_DOCUMENT_LIMIT = 50 * 1024 * 1024
+        if (handle.size > TELEGRAM_DOCUMENT_LIMIT) {
+            await this.bot.telegram.sendMessage(
+                userId,
+                `${UiUnicodeSymbols.error} File "${handle.name}" is ${handle.size}B — over Telegram's 50MB document limit; not delivered.`,
+            )
+            return
+        }
+        const chunks: Buffer[] = []
+        let total = 0
+        for await (const chunk of bytes) {
+            total += chunk.length
+            if (total > TELEGRAM_DOCUMENT_LIMIT) {
+                await this.bot.telegram.sendMessage(
+                    userId,
+                    `${UiUnicodeSymbols.error} File "${handle.name}" exceeded Telegram's 50MB document limit during read; not delivered.`,
+                )
+                return
+            }
+            chunks.push(chunk)
+        }
+        await this.bot.telegram.sendDocument(userId, {
+            source: Buffer.concat(chunks),
+            filename: handle.name,
+        })
+    }
+
+    /** Fire-and-forget wrapper for slow `bot.action`/`bot.command` handlers.
+     *  Telegraf wraps every middleware in `p-timeout(handlerTimeout)`. Slow
+     *  work that returns a promise to that wrapper (a scrape kickoff, a
+     *  dashboard render with Mongo round-trips) trips the timeout and the
+     *  user sees "Promise timed out after Nms".
+     *
+     *  This helper takes a callback-button context, ACKs Telegram's spinner
+     *  immediately so the UI snaps, then runs the slow work fully detached.
+     *  Errors during the detached work post a reply directly (they can't
+     *  bubble to `bot.catch` because the middleware has already returned).
+     *
+     *  Use only for handlers where the work is *kicking off* something async
+     *  (a scrape that posts updates back via separate sends). Handlers that
+     *  must reply before returning belong in the synchronous form. */
+    private dispatchAsync(label: string, ctx: any, work: () => Promise<void>): void {
+        // ACK the callback spinner so Telegram clears the loading state
+        // within its 10s SLA. Failure to ACK is logged but not fatal.
+        if (typeof ctx.answerCbQuery === 'function') {
+            ctx.answerCbQuery().catch((e: any) => {
+                log.warn(`tg.${label}: answerCbQuery failed: ${e?.message ?? e}`)
+            })
+        }
+        // Detach the work so the middleware returns immediately, releasing
+        // Telegraf's `p-timeout` clock. Errors are posted to the user via a
+        // direct `ctx.reply` call (also caught so the error path can't itself
+        // throw and crash the whole node).
+        void (async () => {
+            try {
+                await work()
+            } catch (e: any) {
+                const msg = anyToString(e)
+                log.error(`tg.${label}: handler failed: ${msg}`)
+                try {
+                    const errText = `${UiUnicodeSymbols.error} ${label} failed:\n -- ${msg}`
+                    for (const chunk of chunkForTelegram(errText)) {
+                        await ctx.reply(chunk)
+                    }
+                } catch (replyErr: any) {
+                    log.warn(`tg.${label}: error-reply failed: ${replyErr?.message ?? replyErr}`)
+                }
+            }
+        })()
+    }
+
+    /** Override the BaseUI default with Telegram's chat-scoped delete (each
+     *  history entry carries its `chatId`, which Telegram needs). Also drops
+     *  the lifecycle-tracked messages and per-user dashboards. */
+    async wipeUserMessages(userId: string): Promise<{ deleted: number; failed: number }> {
+        const repos = this.requireRepos('wipeUserMessages')
+        const manager = await repos.manager.findByUserId(userId)
+        if (!manager) return { deleted: 0, failed: 0 }
+        const handle = await repos.manager.handleById(manager.id)
+        if (!handle) return { deleted: 0, failed: 0 }
+
+        const history = await handle.getMessagesHistory()
+        let deleted = 0
+        let failed = 0
+        for (const msg of history) {
+            if (!msg.messageId) continue
+            try {
+                await this.bot.telegram.deleteMessage(msg.chatId, msg.messageId)
+                deleted++
+            } catch {
+                failed++
+            }
+            try { await handle.deleteMessage(msg.messageId) } catch { /* best-effort */ }
+        }
+        await this.lifecycle.cleanupAll(userId)
+        return { deleted, failed }
+    }
+
+    private setCommandHandler(commands: IUICommandProcessed[]) {
+        commands.forEach(cmd => {
+            log.info(`-- Assigning command: "${chalk.bold(cmd.command)}"`)
+            this.bot.command(cmd.command, async (ctx) => {
+                await this.handleInput(cmd.command, ctx.text, ctx)
+            })
+        })
+    }
+
+    private async setupActions() {
+        const gate = this.requireAuthGate('setupActions')
+        if (gate.onSendJoinRequestToAdmin) {
+            this.bot.action(RegExp(auth_cb_prefix.directJoinRequestToAdmin + "*"), (ctx, next) => gate.onSendJoinRequestToAdmin!(ctx, next))
+        }
+        if (gate.onApproveJoinRequest) {
+            this.bot.action(RegExp(auth_cb_prefix.approveJoinRequest + "*"), (ctx, next) => gate.onApproveJoinRequest!(ctx, next))
+        }
+        if (gate.onRejectJoinRequest) {
+            this.bot.action(RegExp(auth_cb_prefix.rejectJoinRequest + "*"), (ctx, next) => gate.onRejectJoinRequest!(ctx, next))
+        }
+
+        this.bot.action(RegExp('dashboard_*'), (ctx) => {
+            this.dispatchAsync('dashboard', ctx, async () => {
+                const action = String(ctx.match.input.slice('msg_bonder_'.length))
+                const res = await this.dispatcher.handleCommand(action, action, ctx as any, this)
+                await this.replyByCommandResult(ctx as any, res)
+                await ctx.deleteMessage()
+            })
+        })
+
+        this.bot.action(RegExp("calibrate_*"), async (ctx) => {
+            const width = parseInt(ctx.match.input.slice("calibrate_".length))
+            if (!isNaN(width)) {
+                const result = await handleCalibrationCallback(this.requireRepos('calibrate').manager, ctx.from!.id, width)
+                await ctx.answerCbQuery(result)
+                await ctx.deleteMessage()
+            }
+        })
+
+        this.bot.action(RegExp("svc_dash_*"), (ctx) => {
+            // svc_dash_* is the per-service dashboard interaction path. The
+            // ACK happens inside dispatchAsync; the dashboards' callback may
+            // re-render the panel which can be slow on cold-start.
+            this.dispatchAsync('svc_dash', ctx, async () => {
+                const action = ctx.match.input.slice("svc_dash_".length)
+                const userId = String(ctx.from!.id)
+                const dashboards = this.dispatcher.listUserDashboards(userId)
+                if (dashboards.length === 0) {
+                    return
+                }
+                for (const { dashboard } of dashboards) {
+                    await dashboard.handleCallback(action)
+                }
+            })
+        })
+
+        this.bot.action(RegExp("builder_*"), (ctx) => {
+            // builder_* fires the scraper start path, which on cold-start can
+            // run the full LLM-agent setup + dashboard render. That's the
+            // handler the user reported timing out at 90s.
+            this.dispatchAsync('builder', ctx, async () => {
+                const action = String(ctx.match.input.slice("builder_".length))
+                const res = await this.dispatcher.handleCommand(action, action, ctx as any, this)
+                await this.replyByCommandResult(ctx as any, res)
+            })
+        })
+
+        // Plugin actions
+        for (const p of this.plugins) {
+            const tp = p as ITelegramPlugin
+            if (tp.setupActions) {
+                tp.setupActions(this.bot)
+            }
+        }
+    }
+
+    private setByTextCmdHandler() {
+        this.bot.on('message', async (ctx, next) => {
+            const firstWord = ctx.text?.split(" ")[0]
+            const fullText = ctx.text ? ctx.text : ""
+            const asCommand = firstWord?.slice(1) ?? ""
+            const isCommandAlike = firstWord && firstWord.startsWith("/")
+
+            // Track user input messages for cleanup. Commands aren't tracked
+            // because they produce a result the user keeps.
+            const userId = String(ctx.from?.id ?? '')
+            const userMsgId = ctx.message?.message_id
+            if (userId && userMsgId) {
+                const isOnBuild = this.dispatcher.CommandBuilder.isUserOnBuild(userId)
+                if (isOnBuild) {
+                    this.lifecycle.track(userId, String(userMsgId), 'builder')
+                } else if (!isCommandAlike) {
+                    this.lifecycle.track(userId, String(userMsgId), 'system')
+                }
+            }
+
+            await this.handleInput(isCommandAlike ? asCommand : fullText, fullText, ctx as TgContext)
+
+            if (next) {
+                return await next()
+            }
+        })
+    }
+
+    private async setupCommands() {
+        if (this.isInitialized()) {
+            throw new Error("TelegemUI::init() already inited")
+        }
+        if (!this.dispatcher.isInitialized()) {
+            throw new Error("TelegemUI::init() command handler not inited")
+        }
+
+        this.registerTgComands()
+        const commands = this.publisher.listAndVerify()
+        log.info(`Commands verified ${chalk.green("successfully")}. Total commands: ${chalk.bold(commands.length)}`)
+
+        this.setCommandHandler(commands)
+        this.setByTextCmdHandler()
+
+        for (const p of this.plugins) {
+            const tp = p as ITelegramPlugin
+            if (tp.setupCommands) {
+                tp.setupCommands(this.bot)
+            }
+        }
+
+        await this.bot.telegram.setMyCommands(commands)
+
+        this.setInitialized()
+    }
+
+    /** Re-pushes the merged command list when a node attaches/detaches. */
+    async onFederationChange(): Promise<void> {
+        if (!this.bot || !this.dispatcher.isInitialized() || !this.publisher) return
+        let commands
+        try {
+            commands = this.publisher.listAndVerify()
+        } catch (e) {
+            log.warn(`onFederationChange: refusing to push invalid command list: ${(e as Error)?.message ?? e}`)
+            return
+        }
+        try {
+            await this.bot.telegram.setMyCommands(commands)
+            log.info(`onFederationChange: refreshed Telegram command list (${commands.length} commands)`)
+        } catch (e) {
+            log.warn(`onFederationChange: setMyCommands failed: ${(e as Error)?.message ?? e}`)
+        }
+    }
+
+    private async setupAuth() {
+        const gate = this.requireAuthGate('setupAuth')
+        this.bot.use(async (ctx, next) => {
+            if (gate.isExempt?.(ctx)) return next()
+
+            const id = await gate.identify(ctx)
+            const manager = id ? await this.resolveManagerByLookup(id.userIdLookup) : null
+            if (manager) {
+                ctx.type = 'telegram'
+                ctx.manager = manager
+                return await next()
+            }
+            await gate.challenge(ctx, this)
+        })
+    }
+
+    private async setupHistorySave() {
+        const recorder = this.historyRecorder
+        this.bot.on('message', async (ctx, next) => {
+            if (ctx.manager) {
+                await recorder.appendForManager(ctx.manager.id, fromTgContext(ctx as TgContext))
+            } else if (ctx.message.from.is_bot) {
+                // chat.id used as numeric userId — bot-as-manager convention.
+                await recorder.appendForUserIdLookup(ctx.chat.id, {
+                    chatId: ctx.chat.id,
+                    userId: ctx.chat.id,
+                    messageId: ctx.message?.message_id,
+                    text: ctx.text ?? "",
+                    timestamp: ctx.message?.date ? ctx.message.date : undefined,
+                })
+            }
+            return await next()
+        })
+
+        this.bot.on('edited_message', async (ctx, next) => {
+            if (ctx.manager) {
+                await recorder.appendForManager(ctx.manager.id, fromTgContext(ctx as TgContext))
+            }
+            if (next) return await next()
+        })
+    }
+
+    private async setup() {
+        await this.setupAuth()
+
+        // Plugin middleware (after auth, before history/commands)
+        for (const p of this.plugins) {
+            const tp = p as ITelegramPlugin
+            if (tp.setupMiddleware) {
+                tp.setupMiddleware(this.bot)
+            }
+        }
+
+        await this.setupHistorySave()
+        await this.setupCommands()
+        await this.setupActions()
+
+        // Plugin lifecycle init
+        await this.initPlugins()
+    }
+
+    async run() {
+        await this.setup()
+
+        if (!super.isInitialized()) {
+            throw new Error("TelegemUI::run() not inited")
+        }
+
+        const tgCfg = this.requireTgConfig('run')
+
+        if (this.isActive) {
+            throw new Error("TelegemUI::run() already running")
+        }
+
+        const repos = this.requireRepos('run')
+        try {
+            const primaryAdminId = Number(tgCfg.primaryAdminId)
+            if (Number.isNaN(primaryAdminId)) {
+                throw new Error(`config.telegram.primaryAdminId must coerce to a number, got "${tgCfg.primaryAdminId}"`)
+            }
+            let adminExisted = true
+            const admin = await repos.manager.findByUserId(primaryAdminId)
+            if (!admin) {
+                log.info("Creating admin...")
+                adminExisted = false
+                await repos.manager.createWithAccount({
+                    isAdmin: true,
+                    name: "Admin",
+                    userId: primaryAdminId,
+                    useGreeting: true,
+                })
+            }
+            log.info("Starting Telegram-bot service...")
+            this.bot.launch(() => {
+                log.info("Telegram-bot service launched!")
+            })
+            if (adminExisted) {
+                log.info("Sending welcome message to admins...")
+                for (const manager of await repos.manager.list()) {
+                    if (!manager.useGreeting) {
+                        continue
+                    }
+                    try {
+                        await this.notifyManagers(manager.userId, `${UiUnicodeSymbols.info} Service now online`)
+                    } catch (e: unknown) {
+                        const message = (e as Error)?.message ?? String(e)
+                        log.warn(`Failed to send startup greeting to manager ${manager.userId}: ${message}`)
+                    }
+                }
+            }
+            log.info("** Telegram-bot service started")
+        } catch(e) {
+            throw new Error("TelegemUI::run() " + e)
+        }
+
+        const self = this
+        this.bot.catch(async function(err, ctx) {
+            // Log the user-facing context first — for diagnosis we need to
+            // know which message/callback triggered the error. p-timeout from
+            // Telegraf's middleware wrapping is the most common culprit when
+            // the message blames "Promise timed out after 90000 milliseconds".
+            const trigger = ctx.message && 'text' in ctx.message ? ctx.message.text
+                : ctx.callbackQuery && 'data' in ctx.callbackQuery ? `cb:${ctx.callbackQuery.data}`
+                : ctx.updateType
+            const userId = ctx.from?.id ?? '?'
+            const errMsg = anyToString(err)
+            log.error(`tg.bot.catch: userId=${userId} trigger="${trigger}" err=${errMsg}`)
+
+            // Reply fire-and-forget — if Telegram itself is slow, awaiting
+            // the reply could re-trigger the very timeout we're reporting.
+            // Long stack traces past 4096 chars get split.
+            const errText = `${UiUnicodeSymbols.error} Internal tg-service error:\n -- ${errMsg}`
+            for (const chunk of chunkForTelegram(errText)) {
+                ctx.reply(chunk)
+                    .then(sent => {
+                        self.lifecycle.track(String(ctx.from?.id ?? ''), String(sent.message_id), 'system')
+                    })
+                    .catch(replyErr => {
+                        log.warn(`tg.bot.catch: error-reply itself failed: ${replyErr?.message ?? replyErr}`)
+                    })
+            }
+        })
+
+        // Restore and cleanup messages from previous session
+        await this.lifecycle.restoreAndCleanup()
+
+        this.isActive = true
+    }
+
+    async terminate() {
+        if (!this.isRunning()) {
+            throw new Error("TelegemUI::terminate() not running")
+        }
+
+        this.isActive = false
+
+        // Persist pending deletes for next startup
+        await this.lifecycle.persistAll()
+        const repos = this.requireRepos('terminate')
+        await repos.manager.setAllOffline()
+        const managers = await repos.manager.list()
+        for (const manager of managers) {
+            if (!manager.useGreeting) { continue }
+            try {
+                await this.notifyManagers(manager.userId, `${UiUnicodeSymbols.info} Service going offline`)
+            } catch (e: any) {
+                log.warn(`Failed to send shutdown greeting to manager ${manager.userId}: ${e.message ?? e}`)
+            }
+        }
+        await this.terminatePlugins()
+        await this.dispatcher.stopAllServices()
+        this.bot.stop()
+        log.info("** Telegram ui stopped")
+    }
+
+    // Append builtin telegram command to command handler
+
+    private registerTgComands() {
+        const commands = TelegramUI_BuiltIns.map(toRegister)
+        commands.forEach((c) => this.dispatcher.unBoundRegister(c)) // why dont work? commands.forEach(this.dispatcher.unBoundRegister)
+        return commands
+    }
+
+    // VV UTILITY VV
+
+    /**
+     * Send a message through the bot API with lifecycle tracking.
+     * Use this instead of direct ctx.reply() for tracked message sends.
+     */
+    async trackedSend(userId: string | number, text: string, type: MessageType = 'system'): Promise<string> {
+        // Returns the LAST chunk's id; every chunk is tracked so wipe/cleanup
+        // deletes the whole thing.
+        const chunks = chunkForTelegram(text)
+        let lastId = ''
+        for (const chunk of chunks) {
+            const sent = await this.bot.telegram.sendMessage(userId, chunk)
+            lastId = String(sent.message_id)
+            this.lifecycle.track(String(userId), lastId, type)
+        }
+        return lastId
+    }
+
+    private async notifyManagers(id: string|number, msg: string, stiker?: string) {
+        await this.trackedSend(id, msg, 'system')
+        if (stiker) {
+            try {
+                await this.bot.telegram.sendSticker(id, stiker)
+            } catch (e: any) {
+                log.debug(`Failed to send sticker to ${id}: ${e.message ?? e}`)
+            }
+        }
+    }
+
+    private createCommonKeyboard(btns: IMarkupOption[], perLine = 3): InlineKeyboardButton[][] {
+        return layoutCommonKeyboard(btns, perLine, m => telegraf.Markup.button.callback(m.text, m.data))
+    }
+
+    private createCommandBuilderKeyboard(markup: IBaseMarkup, perLine = 3): InlineKeyboardButton.CallbackButton[][] {
+        return layoutBuilderKeyboard(markup, perLine, (m, kind) =>
+            kind === 'aux'
+                ? telegraf.Markup.button.callback(`${UiUnicodeSymbols.gear} ${m.text}`, 'builder_' + m.data)
+                : telegraf.Markup.button.callback(m.text, 'builder_' + m.data),
+        )
+    }
+
+    private async replyByCommandResult(ctx: TgContext, response: IHandleResult) {
+        log.trace(`replyByCommandResult buttons: ${JSON.stringify(response.markup?.buttons?.map(b => ({text: b.text, type: b.type, data: b.data})))}`)
+        const layout = response.markup ? this.createCommandBuilderKeyboard(response.markup) : []
+        log.trace(`replyByCommandResult layout rows: ${layout.length}, buttons per row: ${layout.map(r => r.length)}`)
+        const hasButtons = layout.some(row => row.length > 0)
+        let keyboard = telegraf.Markup.inlineKeyboard(layout)
+        const sendText = response.markup?.text
+        const userId = TelegramUI.UserIdFromCtx(ctx)
+
+        const msgType = response.messageType ?? (hasButtons ? 'builder' : 'result')
+
+        // Delete previous builder messages before sending new builder message
+        if (msgType === 'builder') {
+            await this.lifecycle.cleanupByType(userId, 'builder')
+        }
+
+        if (sendText && sendText.length) {
+            // Telegram hard-limits messages at 4096 chars; long replies (e.g.
+            // dashboards or full args echoes for nested branches) get split.
+            // Inline keyboard rides on the LAST chunk so users see buttons at
+            // the bottom; lifecycle tracks every chunk so cleanup deletes the
+            // whole reply, not just its tail.
+            const chunks = chunkForTelegram(sendText)
+            for (let i = 0; i < chunks.length; i++) {
+                const isLast = i === chunks.length - 1
+                const sent = await ctx.reply(
+                    chunks[i],
+                    isLast && hasButtons ? keyboard : undefined,
+                )
+                this.lifecycle.track(userId, String(sent.message_id), msgType)
+            }
+        } else {
+            log.debug(`Command "NOT IMPLEMENTED" "${userId}" has no text to send`)
+        }
+    }
+
+    private async handleInput(input: string, userText: string, ctx: TgContext) {
+        // Plugin command interceptors
+        for (const p of this.plugins) {
+            if (p.onBeforeCommand) {
+                const allowed = await p.onBeforeCommand(input, userText, ctx)
+                if (!allowed) return
+            }
+        }
+
+        try {
+            let response = await this.dispatcher.handleCommand(input, userText, ctx, this)
+
+            // Plugin post-command interceptors
+            for (const p of this.plugins) {
+                if (p.onAfterCommand) {
+                    response = await p.onAfterCommand(input, response, ctx)
+                }
+            }
+
+            await this.replyByCommandResult(ctx, response)
+        } catch (e: any) {
+            const errText = `TelegramUI::handleCmd error: ${anyToString(e)}`
+            // Same chunking discipline as the success path — long stack
+            // traces or nested-error chains can blow past 4096 chars.
+            const chunks = chunkForTelegram(errText)
+            const userId = TelegramUI.UserIdFromCtx(ctx)
+            for (const chunk of chunks) {
+                const sent = await ctx.reply(chunk)
+                this.lifecycle.track(userId, String(sent.message_id), 'system')
+            }
+            log.error(`Command "${input}" "${userId}" error: ${anyToString(e)}`, e)
+        }
+    }
+
+    // VV Specials VV
+
+    ContextType(): string {
+        return 'telegram'
+    }
+
+    public lock(lockManager: LockManager): boolean {
+        return typeof lockManager.createLockFile(
+            crypto.hash("sha256", this.requireTgConfig('lock').botToken)
+        ) === 'string'
+    }
+
+    public unlock(lockManager: LockManager): boolean {
+        return lockManager.deleteLockFile(
+            LockManager.createLockFileName(
+                crypto.hash("sha256", this.requireTgConfig('unlock').botToken)
+            )
+        )
+    }
+
+    isRunning(): boolean {
+        return this.isActive
+    }
+
+    consolePrintCommands(): void {
+        let cmdString = ''
+        for (const cmd of this.dispatcher.toUICommands()) {
+            cmdString += ` -- ${cmd.command} - ${cmd.description}\n`
+        }
+        log.info(cmdString)
+    }
+
+}

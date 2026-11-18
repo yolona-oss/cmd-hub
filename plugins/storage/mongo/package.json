@@ -1,0 +1,31 @@
+{
+    "name": "@cmd-hub/storage-mongo",
+    "version": "0.0.1",
+    "main": "./build/src/index.js",
+    "types": "./build/src/index.d.ts",
+    "scripts": {
+        "build": "tsc --build --pretty",
+        "clean": "rm -rf build",
+        "test": "jest --forceExit --passWithNoTests"
+    },
+    "license": "ISC",
+    "description": "cmd-hub MongoDB storage plugin: connection middleware, repository implementations, and GridFS file backend",
+    "dependencies": {
+        "@cmd-hub/common": "workspace:*",
+        "express": "^5.0.1",
+        "mongoose": "^8.9.5",
+        "zod": "^3.25.76"
+    },
+    "devDependencies": {
+        "@cmd-hub/transport": "workspace:*",
+        "@types/express": "^5.0.0",
+        "@types/jest": "^30.0.0",
+        "@types/node": "^20.0.0",
+        "@types/supertest": "^7.2.0",
+        "jest": "^30.3.0",
+        "mongodb-memory-server": "^10.4.3",
+        "supertest": "^7.2.2",
+        "ts-jest": "^29.4.9",
+        "typescript": "^5.7.3"
+    }
+}

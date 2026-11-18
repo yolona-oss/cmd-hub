@@ -1,0 +1,289 @@
+syntax = "proto3";
+package cmdhub.v1;
+
+service CmdHubService {
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+  rpc Heartbeat(stream HeartbeatClient) returns (stream HeartbeatServer);
+  rpc CreateWriteGrant(WriteGrantRequest) returns (WriteGrant);
+}
+
+service CmdNodeService {
+  rpc Invoke(stream InvokeClient) returns (stream InvokeServer);
+  rpc ConfigReload(ConfigReloadRequest) returns (ConfigReloadResponse);
+  rpc GetManifest(GetManifestRequest) returns (NodeManifest);
+}
+
+enum NodeState {
+  PENDING = 0;
+  ACTIVE = 1;
+  DISABLED = 2;
+}
+
+message RegisterRequest {
+  string node_id = 1;
+  string token = 2;
+  NodeManifest manifest = 3;
+  // Node's publicly reachable gRPC listen address, e.g. "scraper-1:50052".
+  // The hub dials it when routing an Invoke to this node.
+  string listen_address = 4;
+}
+message RegisterResponse {
+  string session_token = 1;
+  uint32 poll_interval_ms = 2;
+  NodeState assigned_state = 3;
+}
+
+message NodeManifest {
+  string node_id = 1;
+  string node_name = 2;
+  string version = 3;
+  repeated Command commands = 4;
+  repeated Service services = 5;
+  repeated ConfigModule configs = 6;
+  HardwareInfo hardware = 7;
+  MetricsSchema metrics = 8;
+  // Snapshot of capability keys the node has published into its own
+  // registry at the moment the manifest was built. Hub-side UIs cross-
+  // check their federationRequires against this list; commands whose
+  // essential caps aren't satisfied are filtered from that UI's routing
+  // pool at Register time.
+  repeated string published_capabilities = 9;
+}
+
+message Command {
+  string name = 1;
+  string compatibility_id = 2;
+  string version = 3;
+  string description = 4;
+  // Single root tree describing every argument this command accepts.
+  // The root may be a leaf (single-arg commands like `/log <sessionId>`)
+  // or a branch (commands with multiple arguments).
+  CommandArgTree args = 5;
+  repeated string aliases = 6;
+  // Capability keys this command needs at run time. Populated from the
+  // @CmdService.requires / CmdCommand.requires declaration. Advisory
+  // only at the hub level today (the node's Phase B validator already
+  // checked these at boot); exposed for operator tooling and a future
+  // cross-node compatibilityId consistency check.
+  repeated string requires = 7;
+}
+message CommandArgTree {
+  oneof node {
+    ArgLeafNode leaf = 1;
+    ArgBranchNode branch = 2;
+  }
+}
+message ArgLeafNode {
+  // 'string' | 'number' | 'bool'
+  string type = 1;
+  bool required = 2;
+  // 1-based positional index, or 0 for non-positional (pair / standalone).
+  uint32 position = 3;
+  bool standalone = 4;
+  string default = 5;
+  // Static choice list. Empty means free-form input.
+  repeated string choices = 6;
+  string description = 7;
+  // Author-supplied UI hint; UIs MAY ignore it.
+  string display_hint = 8;
+  // Whether the framework reads/writes this leaf to the layered store.
+  bool persistent = 9;
+}
+message ArgBranchNode {
+  // Map of child name → child tree. Order is not guaranteed in proto3 maps;
+  // the hub-side desc-compiler doesn't rely on iteration order for
+  // correctness.
+  map<string, CommandArgTree> children = 1;
+  string description = 2;
+  string display_hint = 3;
+}
+message Service {
+  Command command = 1;
+  repeated IntercomAction intercom_actions = 2;
+  ServiceCapabilities caps = 3;
+}
+message IntercomAction {
+  string id = 1;
+  string label = 2;
+  string icon = 3;
+}
+message ServiceCapabilities {
+  bool supports_pause = 1;
+  bool supports_stop = 2;
+}
+
+message ConfigModule {
+  string name = 1;
+  string scope = 2;
+  repeated FieldSpec fields = 3;
+}
+message FieldSpec {
+  string name = 1;
+  string type = 2;
+  bool sensitive = 3;
+  string description = 4;
+  string default_value = 5;
+}
+
+message HardwareInfo {
+  uint32 cpu_cores = 1;
+  uint64 total_memory_bytes = 2;
+  string os = 3;
+  string arch = 4;
+  string hostname = 5;
+}
+message MetricsSchema {
+  repeated MetricSpec gauges = 1;
+  repeated MetricSpec counters = 2;
+  repeated MetricSpec histograms = 3;
+}
+message MetricSpec {
+  string name = 1;
+  string unit = 2;
+  string description = 3;
+}
+
+message HeartbeatClient {
+  uint64 timestamp_ms = 1;
+  repeated MetricSample samples = 2;
+}
+message HeartbeatServer {
+  uint64 timestamp_ms = 1;
+  ShutdownSignal shutdown = 2;
+}
+message MetricSample {
+  string name = 1;
+  double value = 2;
+  uint64 at_ms = 3;
+}
+message ShutdownSignal {
+  string reason = 1;
+}
+
+message ConfigReloadRequest {
+  string node_id = 1;
+  string module_name = 2;
+}
+message ConfigReloadResponse {
+  bool acknowledged = 1;
+}
+message GetManifestRequest {
+  string node_id = 1;
+}
+
+message InvokeClient {
+  oneof kind {
+    InvokeStart start = 1;
+    Intercom intercom = 2;
+    CancelSession cancel = 3;
+  }
+}
+message InvokeStart {
+  string session_id = 1;
+  string user_id = 2;
+  string command_name = 3;
+  map<string, string> args = 4;
+  bytes service_data_blob = 5;
+}
+message Intercom {
+  string action_id = 1;
+  repeated string args = 2;
+}
+message CancelSession {
+  string reason = 1;
+}
+
+message InvokeServer {
+  uint64 seq = 1;
+  oneof kind {
+    Progress progress = 4;
+    ProgressStatus progress_status = 5;
+    IntercomUpdate intercom = 6;
+    FileEmitted file = 7;
+    Done done = 8;
+    UiMessageEnvelope ui_message = 9;
+    LiveLog live_log = 11;
+    // Per-leaf validation failure. Terminal: the node aborts the
+    // invocation and the hub re-prompts only the failed leaf via
+    // `CBParser.focusLeaf`. Distinct from `Done` so the dispatcher's
+    // pending-invokes map can re-seed parser state instead of treating
+    // the run as complete.
+    ValidationFailed validation_failed = 12;
+  }
+}
+// Authoritative arg-validation failure from the node side. Triggered
+// when a leaf's `ArgValidator` returns false / a string. The hub uses
+// `arg_path` to focus the parser back onto that leaf so the user can
+// fix just that input without rebuilding the rest of the command.
+message ValidationFailed {
+  // Slash-delimited path of the failed leaf (e.g. "args/limit").
+  string arg_path = 1;
+  // Human-readable failure reason; surfaced to the user verbatim.
+  string message = 2;
+  // The raw value the user sent that failed validation. Useful for
+  // pre-filling the input on re-prompt or for log forensics.
+  string raw_value = 3;
+}
+// Generic envelope for any UiMessage kind. `payload_json` carries the
+// kind-specific payload (everything except `kind` and `severity`); the hub
+// decodes it back into a UiMessage when dispatching to UI renderers.
+message UiMessageEnvelope {
+  string kind = 1;
+  bytes payload_json = 2;
+  // Empty string when severity wasn't set on the source UiMessage.
+  string severity = 3;
+  // Compatibility identity of the kind-plugin that produced this envelope.
+  // The hub validates against its UI plugins' registered identities and
+  // emits a structured warning on mismatch (defense-in-depth — federation
+  // should have rejected the manifest at attach time).
+  string compatibility_id = 4;
+  string version = 5;
+}
+// Live operational log lines (e.g. AI-agent tool-call summaries).
+message LiveLog {
+  repeated string lines = 1;
+}
+message Progress {
+  string name = 1;
+  uint64 current = 2;
+  uint64 total = 3;
+}
+message ProgressStatus {
+  string name = 1;
+  string status = 2;
+}
+message IntercomUpdate {
+  repeated IntercomAction actions = 1;
+}
+message FileEmitted {
+  FileHandle handle = 1;
+}
+message Done {
+  string final_message = 1;
+}
+
+message FileHandle {
+  string file_id = 1;
+  string backend = 2;
+  uint64 size = 3;
+  string name = 4;
+  string mime = 5;
+  bool permanent = 6;
+}
+
+message WriteGrantRequest {
+  string session_id = 1;
+  string node_id = 2;
+  string name = 3;
+  string mime = 4;
+  uint32 ttl_seconds = 5;
+  bool permanent = 6;
+  uint64 max_bytes = 7;
+}
+message WriteGrant {
+  string grant_id = 1;
+  string upload_url = 2;
+  string token = 3;
+  uint64 expires_at_ms = 4;
+  FileHandle prospective_handle = 5;
+}

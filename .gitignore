@@ -1,0 +1,15 @@
+node_modules/
+build/
+/storage/
+.env
+*.log
+.log/
+.lock/
+.local/
+config.json
+config.docker.json
+
+# Worktrees for parallel work — never commit
+.worktrees/
+tsconfig.tsbuildinfo
+.claude
