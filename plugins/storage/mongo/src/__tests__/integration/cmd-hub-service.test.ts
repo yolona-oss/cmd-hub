@@ -72,6 +72,22 @@ function blankManifest(nodeId: string, name: string): NodeManifest {
     }
 }
 
+function sessionMeta(sessionToken: string): grpc.Metadata {
+    const md = metaWithFingerprint(FP)
+    md.set('x-cmdhub-session', sessionToken)
+    return md
+}
+
+function heartbeatError(client: CmdHubServiceClient, md: grpc.Metadata): Promise<grpc.ServiceError> {
+    return new Promise((resolve) => {
+        const hb = client.heartbeat(md)
+        hb.on('data', () => { /* ignore */ })
+        hb.on('error', (e: grpc.ServiceError) => resolve(e))
+    })
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
 describe('CmdHubService gRPC (loopback, insecure)', () => {
     let rs: MongoMemoryReplSet
     let server: HubGrpcServerHandle
@@ -82,6 +98,7 @@ describe('CmdHubService gRPC (loopback, insecure)', () => {
     let metrics: MetricStore
     let registrationCallbacks: Array<{ nodeId: string; addr: string }>
     let sessions: NodeSessionTable
+    let disconnects: string[]
 
     beforeAll(async () => {
         rs = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
@@ -100,12 +117,15 @@ describe('CmdHubService gRPC (loopback, insecure)', () => {
         metrics = new MetricStore()
         registrationCallbacks = []
         sessions = new NodeSessionTable()
+        disconnects = []
 
         server = await startHubGrpcServer({
             bindAddress: '127.0.0.1:0',
             credentials: grpc.ServerCredentials.createInsecure(),
             registry, aggregator, fileService, metrics, sessions,
             onNodeRegistered: (nodeId, addr) => registrationCallbacks.push({ nodeId, addr }),
+            onNodeDisconnected: (nodeId) => { disconnects.push(nodeId); aggregator.detach(nodeId) },
+            maxGrantBytes: 1_000_000,
         })
         client = makeClient(server.boundAddress)
     }, 180_000)
@@ -179,32 +199,55 @@ describe('CmdHubService gRPC (loopback, insecure)', () => {
         expect((await registry.get(second.nodeId))?.state).toBe('ACTIVE')
     })
 
+    async function registerActive(name: string, cmd: string) {
+        const { nodeId, token } = await registry.provision({
+            nodeName: name, certFingerprint: FP, createdVia: 'manual', autoActivate: true,
+        })
+        const req: RegisterRequest = { nodeId, token, listenAddress: '', manifest: blankManifest(nodeId, cmd) }
+        const res: RegisterResponse = await callUnary(client.register.bind(client), req, metaWithFingerprint(FP))
+        return { nodeId, token, req, sessionToken: res.sessionToken }
+    }
+
     it('CreateWriteGrant returns a usable grant pointing at the hub', async () => {
+        const { nodeId, sessionToken } = await registerActive('wg', 'cmd-wg')
+        const spy = jest.spyOn(fileService, 'issueWriteGrant')
         const req: WriteGrantRequest = {
-            sessionId: 's1', nodeId: 'n1', name: 'report.csv',
+            sessionId: 's1', nodeId: 'spoofed-node', name: 'report.csv',
             mime: 'text/csv', ttlSeconds: 3600, permanent: false, maxBytes: 10_000,
         }
         const grant: WriteGrant = await callUnary(
-            client.createWriteGrant.bind(client), req, new grpc.Metadata(),
+            client.createWriteGrant.bind(client), req, sessionMeta(sessionToken),
         )
         expect(grant.uploadUrl).toContain('http://hub.test')
         expect(grant.prospectiveHandle?.backend).toBe('gridfs')
         expect(grant.prospectiveHandle?.name).toBe('report.csv')
+        // The node id comes from the session, never from the request.
+        expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ nodeId }))
+        spy.mockRestore()
+    })
+
+    it('CreateWriteGrant without a session is UNAUTHENTICATED', async () => {
+        const req: WriteGrantRequest = {
+            sessionId: 's1', nodeId: 'n1', name: 'x', mime: 'text/plain',
+            ttlSeconds: 60, permanent: false, maxBytes: 10,
+        }
+        await expect(callUnary(client.createWriteGrant.bind(client), req, metaWithFingerprint(FP)))
+            .rejects.toMatchObject({ code: grpc.status.UNAUTHENTICATED })
+    })
+
+    it('CreateWriteGrant above maxGrantBytes is INVALID_ARGUMENT', async () => {
+        const { sessionToken } = await registerActive('wg-big', 'cmd-wg-big')
+        const req: WriteGrantRequest = {
+            sessionId: 's1', nodeId: '', name: 'big.bin', mime: 'application/octet-stream',
+            ttlSeconds: 60, permanent: false, maxBytes: 1_000_001,
+        }
+        await expect(callUnary(client.createWriteGrant.bind(client), req, sessionMeta(sessionToken)))
+            .rejects.toMatchObject({ code: grpc.status.INVALID_ARGUMENT })
     })
 
     it('Heartbeat records metric samples and updates lastSeen', async () => {
-        const { nodeId, token } = await registry.provision({
-            nodeName: 'hb', certFingerprint: FP,
-            createdVia: 'manual', autoActivate: true,
-        })
-        await callUnary(client.register.bind(client), {
-            nodeId, token, listenAddress: '',
-            manifest: blankManifest(nodeId, 'cmd-hb'),
-        }, metaWithFingerprint(FP))
-
-        const md = new grpc.Metadata()
-        md.set('x-cmdhub-node-id', nodeId)
-        const hb = client.heartbeat(md)
+        const { nodeId, sessionToken } = await registerActive('hb', 'cmd-hb')
+        const hb = client.heartbeat(sessionMeta(sessionToken))
         const replies: HeartbeatServer[] = []
         hb.on('data', (msg: HeartbeatServer) => replies.push(msg))
         const replyPromise = new Promise<void>((resolve) => {
@@ -264,5 +307,48 @@ describe('CmdHubService gRPC (loopback, insecure)', () => {
         expect(active.assignedState).toBe(1)
         expect(active.sessionToken).not.toBe('')
         expect(aggregator.getManifest(nodeId)?.commands[0].name).toBe('cmd-pending')
+    })
+    it('Heartbeat without a session is UNAUTHENTICATED', async () => {
+        const md = metaWithFingerprint(FP)
+        md.set('x-cmdhub-node-id', 'whatever')
+        const err = await heartbeatError(client, md)
+        expect(err.code).toBe(grpc.status.UNAUTHENTICATED)
+    })
+
+    it('Heartbeat with a forged session is UNAUTHENTICATED', async () => {
+        const err = await heartbeatError(client, sessionMeta('forged-token'))
+        expect(err.code).toBe(grpc.status.UNAUTHENTICATED)
+    })
+
+    it('ending the current heartbeat stream disconnects the node', async () => {
+        const { nodeId, sessionToken } = await registerActive('hb-end', 'cmd-hb-end')
+        const hb = client.heartbeat(sessionMeta(sessionToken))
+        hb.on('data', () => { /* ignore */ })
+        hb.on('error', () => { /* ignore */ })
+        hb.write({ timestampMs: Date.now(), samples: [] })
+        await sleep(50)
+        hb.end()
+        await sleep(100)
+        expect(disconnects).toContain(nodeId)
+        expect(aggregator.getManifest(nodeId)).toBeUndefined()
+    })
+
+    it('a stale heartbeat stream ending does not detach a re-registered node', async () => {
+        const first = await registerActive('hb-stale', 'cmd-hb-stale')
+        const oldStream = client.heartbeat(sessionMeta(first.sessionToken))
+        oldStream.on('data', () => { /* ignore */ })
+        oldStream.on('error', () => { /* ignore */ })
+        oldStream.write({ timestampMs: Date.now(), samples: [] })
+        await sleep(50)
+
+        const again: RegisterResponse = await callUnary(
+            client.register.bind(client), first.req, metaWithFingerprint(FP),
+        )
+        expect(again.sessionToken).not.toBe(first.sessionToken)
+
+        oldStream.end()
+        await sleep(100)
+        expect(disconnects).not.toContain(first.nodeId)
+        expect(aggregator.getManifest(first.nodeId)?.commands[0].name).toBe('cmd-hb-stale')
     })
 })

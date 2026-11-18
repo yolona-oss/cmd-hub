@@ -15,9 +15,18 @@ import type { ManifestAggregator, AggregatedManifest } from '../pool/manifest-ag
 import { protoToTree } from '../arg-tree-codec'
 import type { FileService } from '../files/file-service'
 import type { MetricStore } from '../metrics/metric-store'
-import { NodeSessionTable } from './node-session-table'
+import { NodeSessionTable, SESSION_METADATA_KEY, type NodeSession } from './node-session-table'
 
 const HEARTBEAT_INTERVAL_MS = 15_000
+
+/** Default upper bound for a single write grant: 100 MiB. */
+export const DEFAULT_MAX_GRANT_BYTES = 100 * 1024 * 1024
+
+type AnyServerCall = grpc.ServerUnaryCall<unknown, unknown> | grpc.ServerDuplexStream<unknown, unknown>
+
+function statusError(code: grpc.status, details: string): grpc.ServiceError {
+    return Object.assign(new Error(details), { code, details, metadata: new grpc.Metadata() })
+}
 
 /** Resolves the mTLS client-cert fingerprint from a call. In v1 insecure
  *  tests this reads `x-cmdhub-node-fingerprint` metadata. */
@@ -34,6 +43,8 @@ export interface CmdHubServiceDeps {
     onNodeDisconnected?: (nodeId: string) => void
     /** Live node sessions. Defaults to a fresh in-memory table. */
     sessions?: NodeSessionTable
+    /** Largest `maxBytes` a node may request per write grant. */
+    maxGrantBytes?: number
     /** Defaults to reading an `x-cmdhub-node-fingerprint` metadata header. */
     resolveFingerprint?: FingerprintResolver
 }
@@ -70,6 +81,20 @@ function toAggregated(m: NodeManifest): AggregatedManifest {
 export function makeCmdHubServiceImpl(deps: CmdHubServiceDeps): CmdHubServiceServer {
     const resolveFingerprint = deps.resolveFingerprint ?? defaultFingerprintResolver
     const sessions = deps.sessions ?? new NodeSessionTable()
+    const maxGrantBytes = deps.maxGrantBytes ?? DEFAULT_MAX_GRANT_BYTES
+
+    /** Resolves the caller's session from metadata and checks the peer
+     *  fingerprint still matches the one it registered with. */
+    function authenticate(call: AnyServerCall): NodeSession | null {
+        const md = call.metadata.get(SESSION_METADATA_KEY)
+        const token = md.length > 0 ? String(md[0]) : ''
+        if (!token) return null
+        const session = sessions.resolve(token)
+        if (!session) return null
+        const fp = resolveFingerprint(call)
+        if (!fp || fp !== session.fingerprint) return null
+        return session
+    }
 
     return {
         register(
@@ -168,15 +193,30 @@ export function makeCmdHubServiceImpl(deps: CmdHubServiceDeps): CmdHubServiceSer
         },
 
         heartbeat(call: grpc.ServerDuplexStream<HeartbeatClient, HeartbeatServer>) {
-            const md = call.metadata.get('x-cmdhub-node-id')
-            const nodeId = md.length > 0 ? String(md[0]) : null
-            if (!nodeId) {
-                call.emit('error', { code: grpc.status.UNAUTHENTICATED, name: 'unauth', message: 'missing x-cmdhub-node-id' })
-                call.end()
+            const session = authenticate(call as AnyServerCall)
+            if (!session) {
+                // grpc-js turns an 'error' emitted on a server stream into the call status.
+                call.emit('error', statusError(grpc.status.UNAUTHENTICATED, 'invalid or missing node session'))
                 return
+            }
+            const nodeId = session.nodeId
+            let disconnected = false
+            const disconnect = (why: string) => {
+                if (disconnected) return
+                disconnected = true
+                if (sessions.revoke(session)) {
+                    log.info(`CmdHubService: heartbeat stream ${why} for node "${nodeId}"`)
+                    deps.onNodeDisconnected?.(nodeId)
+                } else {
+                    log.info(`CmdHubService: stale heartbeat stream ${why} for node "${nodeId}" (generation ${session.generation}); ignoring`)
+                }
             }
 
             call.on('data', (msg: HeartbeatClient) => {
+                if (!sessions.isCurrent(session)) {
+                    call.emit('error', statusError(grpc.status.UNAUTHENTICATED, 'node session superseded'))
+                    return
+                }
                 void (async () => {
                     await deps.registry.touchLastSeen(nodeId).catch(() => undefined)
                     if (msg.samples?.length) deps.metrics.push(nodeId, msg.samples)
@@ -185,13 +225,12 @@ export function makeCmdHubServiceImpl(deps: CmdHubServiceDeps): CmdHubServiceSer
             })
 
             call.on('end', () => {
-                log.info(`CmdHubService: heartbeat stream ended for node "${nodeId}"`)
-                deps.onNodeDisconnected?.(nodeId)
+                disconnect('ended')
                 call.end()
             })
             call.on('error', (e) => {
                 log.warn(`CmdHubService: heartbeat stream errored for node "${nodeId}": ${(e as Error)?.message ?? e}`)
-                deps.onNodeDisconnected?.(nodeId)
+                disconnect('errored')
             })
         },
 
@@ -201,15 +240,28 @@ export function makeCmdHubServiceImpl(deps: CmdHubServiceDeps): CmdHubServiceSer
         ) {
             void (async () => {
                 try {
+                    const session = authenticate(call as AnyServerCall)
+                    if (!session) {
+                        callback(statusError(grpc.status.UNAUTHENTICATED, 'invalid or missing node session'), null)
+                        return
+                    }
                     const req = call.request
+                    const requested = Number(req.maxBytes)
+                    if (requested > maxGrantBytes) {
+                        callback(statusError(
+                            grpc.status.INVALID_ARGUMENT,
+                            `maxBytes ${requested} exceeds the hub limit of ${maxGrantBytes}`,
+                        ), null)
+                        return
+                    }
                     const grant = await deps.fileService.issueWriteGrant({
                         sessionId: req.sessionId || null,
-                        nodeId: req.nodeId || null,
+                        nodeId: session.nodeId,
                         name: req.name,
                         mime: req.mime,
                         ttlSeconds: req.ttlSeconds,
                         permanent: req.permanent,
-                        maxBytes: Number(req.maxBytes),
+                        maxBytes: requested > 0 ? requested : maxGrantBytes,
                     })
                     const proto: ProtoWriteGrant = {
                         grantId: grant.grantId,

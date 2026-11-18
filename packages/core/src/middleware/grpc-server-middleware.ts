@@ -29,6 +29,7 @@ import {
     CAP_MetricStore,
     CAP_NodeChannelResolver,
     CAP_GrpcBoundAddress,
+    DEFAULT_MAX_GRANT_BYTES,
 } from '@cmd-hub/transport'
 
 export interface GrpcServerMiddlewareOptions {
@@ -44,6 +45,7 @@ export class GrpcServerMiddleware implements IAppMiddleware, ConfigContributor {
     readonly namespace = 'grpc'
     readonly schema = z.object({
         bindAddress: z.string().min(1),
+        maxGrantBytes: z.number().int().positive().default(DEFAULT_MAX_GRANT_BYTES),
         tls: z.object({
             caCertPath: z.string().default(''),
             serverCertPath: z.string().default(''),
@@ -92,6 +94,7 @@ export class GrpcServerMiddleware implements IAppMiddleware, ConfigContributor {
             fileService,
             metrics,
             resolveFingerprint: fpResolver,
+            maxGrantBytes: cfg.maxGrantBytes,
             onNodeRegistered: (nodeId, addr) => resolver.attach(nodeId, addr),
             onNodeDisconnected: (nodeId) => {
                 // Detach BOTH so a reconnect doesn't hit "already attached"
