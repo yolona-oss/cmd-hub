@@ -10,6 +10,7 @@ import {
     InternalTokenVerifier,
     MetricStore,
     CmdHubProto,
+    NodeSessionTable,
 } from '@cmd-hub/transport'
 import { GridFsBackend } from '../../files/gridfs-backend'
 import { NodeRecordModel } from '../../models/node-record.model'
@@ -80,6 +81,7 @@ describe('CmdHubService gRPC (loopback, insecure)', () => {
     let fileService: FileService
     let metrics: MetricStore
     let registrationCallbacks: Array<{ nodeId: string; addr: string }>
+    let sessions: NodeSessionTable
 
     beforeAll(async () => {
         rs = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
@@ -97,11 +99,12 @@ describe('CmdHubService gRPC (loopback, insecure)', () => {
         }))
         metrics = new MetricStore()
         registrationCallbacks = []
+        sessions = new NodeSessionTable()
 
         server = await startHubGrpcServer({
             bindAddress: '127.0.0.1:0',
             credentials: grpc.ServerCredentials.createInsecure(),
-            registry, aggregator, fileService, metrics,
+            registry, aggregator, fileService, metrics, sessions,
             onNodeRegistered: (nodeId, addr) => registrationCallbacks.push({ nodeId, addr }),
         })
         client = makeClient(server.boundAddress)
@@ -172,6 +175,8 @@ describe('CmdHubService gRPC (loopback, insecure)', () => {
 
         // Second node should be rolled back to not-registered state so it can reconnect cleanly.
         expect(aggregator.getManifest(second.nodeId)).toBeUndefined()
+        // A bad manifest must not permanently disable the node.
+        expect((await registry.get(second.nodeId))?.state).toBe('ACTIVE')
     })
 
     it('CreateWriteGrant returns a usable grant pointing at the hub', async () => {
@@ -217,5 +222,47 @@ describe('CmdHubService gRPC (loopback, insecure)', () => {
         expect(metrics.recent(nodeId, 5).map((s) => s.name)).toEqual(['process.memory.rss'])
         const rec = await registry.get(nodeId)
         expect(rec?.lastSeen).not.toBeNull()
+    })
+    it('returns a session token for an ACTIVE node', async () => {
+        const { nodeId, token } = await registry.provision({
+            nodeName: 'sess', certFingerprint: FP, createdVia: 'manual', autoActivate: true,
+        })
+        const res: RegisterResponse = await callUnary(client.register.bind(client), {
+            nodeId, token, listenAddress: '', manifest: blankManifest(nodeId, 'cmd-sess'),
+        }, metaWithFingerprint(FP))
+        expect(res.assignedState).toBe(1)
+        expect(res.sessionToken).not.toBe('')
+        expect(sessions.resolve(res.sessionToken)?.nodeId).toBe(nodeId)
+    })
+
+    it('rejects Register when manifest.nodeId differs from nodeId', async () => {
+        const { nodeId, token } = await registry.provision({
+            nodeName: 'mismatch', certFingerprint: FP, createdVia: 'manual', autoActivate: true,
+        })
+        await expect(callUnary(client.register.bind(client), {
+            nodeId, token, listenAddress: '', manifest: blankManifest('someone-else', 'cmd-mm'),
+        }, metaWithFingerprint(FP))).rejects.toMatchObject({ code: grpc.status.INVALID_ARGUMENT })
+        expect(aggregator.getManifest(nodeId)).toBeUndefined()
+        expect(aggregator.getManifest('someone-else')).toBeUndefined()
+    })
+
+    it('does not route a PENDING node until it is approved and re-registers', async () => {
+        const { nodeId, token } = await registry.provision({
+            nodeName: 'pending', certFingerprint: FP, createdVia: 'manual', autoActivate: false,
+        })
+        const req: RegisterRequest = {
+            nodeId, token, listenAddress: '127.0.0.1:50099', manifest: blankManifest(nodeId, 'cmd-pending'),
+        }
+        const pending: RegisterResponse = await callUnary(client.register.bind(client), req, metaWithFingerprint(FP))
+        expect(pending.assignedState).toBe(0)
+        expect(pending.sessionToken).toBe('')
+        expect(aggregator.getManifest(nodeId)).toBeUndefined()
+        expect(registrationCallbacks.map(c => c.nodeId)).not.toContain(nodeId)
+
+        await registry.approve(nodeId)
+        const active: RegisterResponse = await callUnary(client.register.bind(client), req, metaWithFingerprint(FP))
+        expect(active.assignedState).toBe(1)
+        expect(active.sessionToken).not.toBe('')
+        expect(aggregator.getManifest(nodeId)?.commands[0].name).toBe('cmd-pending')
     })
 })

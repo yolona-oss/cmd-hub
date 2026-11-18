@@ -15,6 +15,7 @@ import type { ManifestAggregator, AggregatedManifest } from '../pool/manifest-ag
 import { protoToTree } from '../arg-tree-codec'
 import type { FileService } from '../files/file-service'
 import type { MetricStore } from '../metrics/metric-store'
+import { NodeSessionTable } from './node-session-table'
 
 const HEARTBEAT_INTERVAL_MS = 15_000
 
@@ -29,8 +30,10 @@ export interface CmdHubServiceDeps {
     aggregator: ManifestAggregator
     fileService: FileService
     metrics: MetricStore
-    onNodeRegistered?: (nodeId: string, listenAddress: string) => void
+    onNodeRegistered?: (nodeId: string, listenAddress: string, fingerprint: string) => void
     onNodeDisconnected?: (nodeId: string) => void
+    /** Live node sessions. Defaults to a fresh in-memory table. */
+    sessions?: NodeSessionTable
     /** Defaults to reading an `x-cmdhub-node-fingerprint` metadata header. */
     resolveFingerprint?: FingerprintResolver
 }
@@ -66,6 +69,7 @@ function toAggregated(m: NodeManifest): AggregatedManifest {
 
 export function makeCmdHubServiceImpl(deps: CmdHubServiceDeps): CmdHubServiceServer {
     const resolveFingerprint = deps.resolveFingerprint ?? defaultFingerprintResolver
+    const sessions = deps.sessions ?? new NodeSessionTable()
 
     return {
         register(
@@ -82,6 +86,13 @@ export function makeCmdHubServiceImpl(deps: CmdHubServiceDeps): CmdHubServiceSer
                         } as grpc.ServiceError, null)
                         return
                     }
+                    if (req.manifest.nodeId !== req.nodeId) {
+                        callback({
+                            code: grpc.status.INVALID_ARGUMENT,
+                            message: `manifest.nodeId "${req.manifest.nodeId}" does not match nodeId "${req.nodeId}"`,
+                        } as grpc.ServiceError, null)
+                        return
+                    }
                     const fp = resolveFingerprint(call)
                     if (!fp) {
                         callback({
@@ -91,8 +102,9 @@ export function makeCmdHubServiceImpl(deps: CmdHubServiceDeps): CmdHubServiceSer
                         return
                     }
 
+                    let rec
                     try {
-                        await deps.registry.markRegistered(req.nodeId, {
+                        rec = await deps.registry.markRegistered(req.nodeId, {
                             presentedToken: req.token,
                             presentedFingerprint: fp,
                             manifestSnapshotId: `${req.nodeId}@${Date.now()}`,
@@ -105,6 +117,18 @@ export function makeCmdHubServiceImpl(deps: CmdHubServiceDeps): CmdHubServiceSer
                         return
                     }
 
+                    // Only ACTIVE nodes enter routing. A PENDING node learns its
+                    // state and retries Register until an operator approves it.
+                    if (rec.state !== 'ACTIVE') {
+                        log.info(`CmdHubService: node "${req.nodeId}" registered but is ${rec.state}; not routable`)
+                        callback(null, {
+                            sessionToken: '',
+                            pollIntervalMs: HEARTBEAT_INTERVAL_MS,
+                            assignedState: rec.state === 'PENDING' ? 0 : 2,
+                        })
+                        return
+                    }
+
                     // `replace: true` swaps any stale prior session in-place
                     // so reconnects emit `onChange` once, not twice.
                     const attach = deps.aggregator.attach(
@@ -113,9 +137,8 @@ export function makeCmdHubServiceImpl(deps: CmdHubServiceDeps): CmdHubServiceSer
                         { replace: true },
                     )
                     if (!attach.ok) {
-                        // Bad manifest (semver/compatibilityId/major-version conflict):
-                        // disable the node until it's reprovisioned.
-                        await deps.registry.deregister(req.nodeId).catch(() => undefined)
+                        // The node keeps its state; the operator fixes the
+                        // manifest and restarts it.
                         callback({
                             code: grpc.status.FAILED_PRECONDITION,
                             message: 'manifest rejected: ' + attach.rejected
@@ -124,20 +147,17 @@ export function makeCmdHubServiceImpl(deps: CmdHubServiceDeps): CmdHubServiceSer
                         return
                     }
 
-                    const rec = await deps.registry.get(req.nodeId)
-                    const state = rec?.state ?? 'ACTIVE'
-
+                    const session = sessions.issue(req.nodeId, fp)
                     if (req.listenAddress) {
-                        deps.onNodeRegistered?.(req.nodeId, req.listenAddress)
+                        deps.onNodeRegistered?.(req.nodeId, req.listenAddress, fp)
                     }
 
-                    const response: RegisterResponse = {
-                        sessionToken: '',
+                    log.info(`CmdHubService: registered node "${req.nodeId}" (generation=${session.generation}, listen=${req.listenAddress || '(none)'})`)
+                    callback(null, {
+                        sessionToken: session.token,
                         pollIntervalMs: HEARTBEAT_INTERVAL_MS,
-                        assignedState: state === 'ACTIVE' ? 1 : state === 'PENDING' ? 0 : 2,
-                    }
-                    log.info(`CmdHubService: registered node "${req.nodeId}" (state=${state}, listen=${req.listenAddress || '(none)'})`)
-                    callback(null, response)
+                        assignedState: 1,
+                    })
                 } catch (err) {
                     callback({
                         code: grpc.status.INTERNAL,
