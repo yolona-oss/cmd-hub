@@ -68,11 +68,13 @@ export class SessionLogWriter {
         }
     }
 
-    /** Flush the buffer immediately. Concurrent calls coalesce: while one
-     *  flush is in flight, others await its completion (don't double-write). */
+    /** Flush the buffer immediately. Concurrent calls wait for the in-flight
+     *  write and then write anything still buffered, so nothing recorded
+     *  before `close()` is lost and no entry is written twice. */
     async flush(): Promise<void> {
         if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null }
-        if (this.inFlight) { await this.inFlight; return }
+        // Wait out any in-flight write, then write whatever arrived meanwhile.
+        while (this.inFlight) await this.inFlight
         if (this.buffer.length === 0) return
 
         const batch = this.buffer

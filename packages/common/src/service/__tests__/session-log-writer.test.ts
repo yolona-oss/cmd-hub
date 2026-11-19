@@ -26,6 +26,23 @@ class FakeRepo implements ISessionLogRepo {
 const RECORD_OPTS = { compatibilityId: 'cmd-hub.builtin.text', version: '1.0.0' }
 
 describe('SessionLogWriter', () => {
+    it('close() during an in-flight append persists entries recorded meanwhile', async () => {
+        const repo = new FakeRepo()
+        let release!: () => void
+        const gate = new Promise<void>((r) => { release = r })
+        const realAppend = repo.append.bind(repo)
+        repo.append = async (entries) => { await gate; return realAppend(entries) }
+
+        const w = new SessionLogWriter(repo, 'sess-late')
+        for (let i = 0; i < 20; i++) w.record({ kind: 'text', text: `m${i}` } as UiMessage, RECORD_OPTS)
+        for (let i = 0; i < 3; i++) w.record({ kind: 'text', text: `late${i}` } as UiMessage, RECORD_OPTS)
+
+        const closing = w.close()
+        release()
+        await closing
+        expect(repo.appended).toHaveLength(23)
+    })
+
     it('flushes immediately when buffer reaches batch size (20)', async () => {
         const repo = new FakeRepo()
         const w = new SessionLogWriter(repo, 'sess-1')
