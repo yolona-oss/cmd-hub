@@ -1,7 +1,10 @@
 import * as grpc from '@grpc/grpc-js'
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
 import { z } from 'zod'
 import { Application, Phase } from '@cmd-hub/common'
-import { CmdHubProto } from '@cmd-hub/transport'
+import { CmdHubProto, createCA, signHubCert, signNodeCert } from '@cmd-hub/transport'
 import { InvokeServerMiddleware } from '../invoke-server-middleware'
 import type { IExecutor } from '../../runtime/invoke-server'
 import {
@@ -45,7 +48,11 @@ describe('InvokeServerMiddleware', () => {
     it('contributes a zod schema under "invokeServer"', () => {
         const mw = new InvokeServerMiddleware()
         expect(mw.namespace).toBe('invokeServer')
-        expect(mw.schema.parse({ bindAddress: '127.0.0.1:0' })).toEqual({ bindAddress: '127.0.0.1:0' })
+        expect(mw.schema.parse({ bindAddress: '127.0.0.1:0' })).toEqual({
+            bindAddress: '127.0.0.1:0',
+            hubCertFingerprint: '',
+            tls: { caCertPath: '', certPath: '', keyPath: '' },
+        })
     })
 
     it('installs in the Transport phase', () => {
@@ -57,7 +64,7 @@ describe('InvokeServerMiddleware', () => {
         const app = new TestApp({
             invokeServer: { bindAddress: '127.0.0.1:0' },
         }, stubExecutor())
-            .use(new InvokeServerMiddleware())
+            .use(new InvokeServerMiddleware({ insecure: true }))
 
         await app.Initialize()
         const handle = app.get(CAP_NodeInvokeServer)
@@ -92,7 +99,59 @@ describe('InvokeServerMiddleware', () => {
             }
             async run(): Promise<void> {}
         }
-        const app = new NakedApp().use(new InvokeServerMiddleware())
+        const app = new NakedApp().use(new InvokeServerMiddleware({ insecure: true }))
         await expect(app.Initialize()).rejects.toThrow(/CAP_NodeExecutor/)
+    })
+
+    it('refuses to start without TLS config unless insecure', async () => {
+        const app = new TestApp({ invokeServer: { bindAddress: '127.0.0.1:0' } }, stubExecutor())
+            .use(new InvokeServerMiddleware())
+        await expect(app.Initialize()).rejects.toThrow(/invokeServer\.tls\.\{caCertPath,certPath,keyPath\} and invokeServer\.hubCertFingerprint are required/)
+    })
+
+    describe('with mTLS', () => {
+        const ca = createCA('test-ca')
+        const hub = signHubCert(ca, ['localhost'])
+        const node = signNodeCert(ca, 'node-1')
+        const stranger = signNodeCert(ca, 'stranger')
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmdhub-invoke-tls-'))
+        fs.writeFileSync(path.join(dir, 'ca.crt'), ca.certPem)
+        fs.writeFileSync(path.join(dir, 'node.crt'), node.certPem)
+        fs.writeFileSync(path.join(dir, 'node.key'), node.keyPem)
+
+        const clientFor = (bound: string, leaf: { certPem: string; keyPem: string }) =>
+            new CmdHubProto.CmdNodeServiceClient(bound, grpc.credentials.createSsl(
+                Buffer.from(ca.certPem), Buffer.from(leaf.keyPem), Buffer.from(leaf.certPem),
+                { checkServerIdentity: () => undefined },
+            ), { 'grpc.ssl_target_name_override': 'cmd-hub-node' })
+        const getManifest = (c: CmdHubProto.CmdNodeServiceClient) =>
+            new Promise<CmdHubProto.NodeManifest>((resolve, reject) =>
+                c.getManifest({ nodeId: 'n' }, (e, r) => (e ? reject(e) : resolve(r))))
+
+        it('accepts the hub and rejects any other CA-signed client', async () => {
+            const app = new TestApp({
+                invokeServer: {
+                    bindAddress: '127.0.0.1:0',
+                    hubCertFingerprint: hub.fingerprint,
+                    tls: {
+                        caCertPath: path.join(dir, 'ca.crt'),
+                        certPath: path.join(dir, 'node.crt'),
+                        keyPath: path.join(dir, 'node.key'),
+                    },
+                },
+            }, stubExecutor()).use(new InvokeServerMiddleware())
+            await app.Initialize()
+            const bound = app.get(CAP_NodeInvokeBoundAddress)!
+
+            const hubClient = clientFor(bound, hub)
+            await expect(getManifest(hubClient)).resolves.toMatchObject({ nodeId: 'n' })
+            hubClient.close()
+
+            const strangerClient = clientFor(bound, stranger)
+            await expect(getManifest(strangerClient)).rejects.toMatchObject({ code: grpc.status.PERMISSION_DENIED })
+            strangerClient.close()
+
+            await app.terminate()
+        }, 20_000)
     })
 })

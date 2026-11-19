@@ -58,6 +58,22 @@ Outputs `.local/ca.{key,crt}`. The `.local/` directory is gitignored.
 
 **Treat `.local/ca.key` like a root password.** Anyone with this file can mint nodes that the hub will trust. Move it offline once provisioning is finished, or — at minimum — make sure it's outside any container image and any backup that touches the network.
 
+## Step 2b — issue the hub certificate
+
+The hub uses one certificate both to serve node → hub calls and to authenticate itself when it dials nodes back. List every DNS name or IP nodes use to reach the hub:
+
+```bash
+npx cmd-hub hub-cert \
+  --ca-key  .local/ca.key \
+  --ca-cert .local/ca.crt \
+  --out-dir .local/hub \
+  --host hub.example.com 10.0.0.5
+```
+
+This writes `.local/hub/hub.{key,crt}` and prints the hub cert's `fingerprint`. Every node needs that fingerprint as `invokeServer.hubCertFingerprint`: a node accepts invoke calls only from a caller presenting this exact certificate.
+
+On the hub, point `grpc.tls.{caCertPath,serverCertPath,serverKeyPath}` at `.local/ca.crt`, `.local/hub/hub.crt` and `.local/hub/hub.key`.
+
 ## Step 3 — provision a node
 
 For every node you intend to run, allocate a name and call `node-add`. The Mongo URL in `--storage-config` must match the **hub**'s storage config (the hub's `node_records` collection is what the hub queries on Register).
@@ -112,11 +128,27 @@ If your network blocks `api.telegram.org`, set `proxy.socks` (or `proxy.https`):
     "nodeName": "scraper-node-1",
     "version": "1.0.0",
     "certFingerprint": "<sha256 of .local/nodes/scraper-node-1/node.crt>",
-    "heartbeatIntervalMs": 5000
+    "heartbeatIntervalMs": 5000,
+    "tls": {
+        "caCertPath": ".local/ca.crt",
+        "certPath": ".local/nodes/scraper-node-1/node.crt",
+        "keyPath": ".local/nodes/scraper-node-1/node.key"
+    }
+},
+"invokeServer": {
+    "bindAddress": "0.0.0.0:50052",
+    "hubCertFingerprint": "<fingerprint printed by npx cmd-hub hub-cert>",
+    "tls": {
+        "caCertPath": ".local/ca.crt",
+        "certPath": ".local/nodes/scraper-node-1/node.crt",
+        "keyPath": ".local/nodes/scraper-node-1/node.key"
+    }
 }
 ```
 
-`node.key` and `node.crt` aren't inlined — the framework reads them from disk only when mTLS is enabled. For the **current insecure dev setup** they're unused (see Security model below).
+Both node middlewares **require** these TLS settings. For local development without certificates, construct them with `{ insecure: true }` — `new HubClientMiddleware({ insecure: true })`, `new InvokeServerMiddleware({ insecure: true })` — which logs a warning at startup. Apps in the `scrap-hub` repo must add that flag to keep their local dev setup running.
+
+After Register, the hub issues the node a session token; heartbeats and upload grants must present it, and a node that loses its heartbeat re-registers automatically with backoff. A node provisioned without `--auto-activate` stays out of routing until `npx cmd-hub node-approve`; it keeps retrying Register, so approval takes effect without a restart.
 
 ## Step 5 — run
 
@@ -173,7 +205,8 @@ The current `examples/ui-app/src/index.ts` and `examples/scraper-node/src/index.
 
 ```ts
 .use(new GrpcServerMiddleware({ insecure: true }))   // hub
-.use(new InvokeServerMiddleware())                   // node — also insecure by default
+.use(new InvokeServerMiddleware({ insecure: true })) // node
+.use(new HubClientMiddleware({ insecure: true }))    // node
 ```
 
 `grpc.ServerCredentials.createInsecure()` is used on both sides. **No TLS, no mTLS.** Anyone on the network path can:
@@ -181,7 +214,7 @@ The current `examples/ui-app/src/index.ts` and `examples/scraper-node/src/index.
 - Read every Register/Heartbeat/Invoke payload (manifests, command args, results).
 - Inject their own commands into the stream once they observe a single token (it's transmitted in the metadata header in cleartext).
 
-**Fix:** drop `{ insecure: true }`, populate `config.grpc.tls.{caCertPath,serverCertPath,serverKeyPath}` and `config.invokeServer.tls.*`, and call `cmd-hub` to issue mTLS material for the hub itself. The framework supports this — the example just doesn't use it.
+**Fix:** drop `{ insecure: true }` everywhere and configure TLS as in Steps 2b and 4: `grpc.tls.*` on the hub, `hub.tls.*`, `invokeServer.tls.*` and `invokeServer.hubCertFingerprint` on each node. Without the flag the node middlewares refuse to start unconfigured.
 
 ### 🔴 2. The cert fingerprint comes from a self-reported header
 
@@ -237,15 +270,15 @@ Once issued, a `node.token` is valid until the row is deleted (`node-remove`) or
 
 - **Bcrypt at rest** — token leak via Mongo backup doesn't reveal raw tokens. 10 rounds is reasonable for a registry the size of a typical deployment.
 - **`InternalCertVerifier`** correctly fingerprints peer certs over a stable canonicalized DER form when mTLS is on.
-- **`NodeRecord` lifecycle** is enforced in code: `PENDING` rejects Register, `DISABLED` rejects Register, only `ACTIVE` accepts.
+- **`NodeRecord` lifecycle** is enforced in code: `DISABLED` rejects Register; `PENDING` is told its state but never enters routing; only `ACTIVE` nodes are routable and receive a session token.
 - **`federationRequires` filtering** is enforced at Register time, not at command-dispatch time — a misconfigured node never gets into the routable pool, full stop.
 
 ## Vulnerability checklist for production rollout
 
 Before exposing this stack to anything other than `localhost`:
 
-- [ ] Switch off `GrpcServerMiddleware({ insecure: true })` and provision real TLS certs for the hub
-- [ ] Switch off `InvokeServerMiddleware`'s default insecure mode and configure mTLS on the node-side server
+- [ ] Remove `{ insecure: true }` from `GrpcServerMiddleware` and issue the hub cert with `npx cmd-hub hub-cert`
+- [ ] Remove `{ insecure: true }` from `HubClientMiddleware` / `InvokeServerMiddleware` and set `hub.tls.*`, `invokeServer.tls.*`, `invokeServer.hubCertFingerprint`
 - [ ] Confirm `mTlsFingerprintResolver` is being used (not the metadata-header default)
 - [ ] Mongo: enable auth, IP-bind, TLS on the wire if it's remote
 - [ ] CA private key: moved offline, or behind an HSM

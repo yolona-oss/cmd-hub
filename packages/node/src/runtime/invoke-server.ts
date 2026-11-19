@@ -80,6 +80,9 @@ export interface MakeInvokeServerImplOptions {
     /** Registry the event-adapter consults to look up `compatibilityId` /
      *  `version` for outgoing UiMessage envelopes. */
     nodeUiMessageRegistry: INodeUiMessageRegistry
+    /** When set, every call must pass this check (the node middleware uses
+     *  it to accept only the hub's certificate). */
+    authorizeCall?: (call: grpc.ServerUnaryCall<unknown, unknown> | grpc.ServerDuplexStream<unknown, unknown>) => boolean
 }
 
 /**
@@ -89,10 +92,17 @@ export interface MakeInvokeServerImplOptions {
 export function makeInvokeServerImpl(
     opts: MakeInvokeServerImplOptions,
 ): CmdHubProto.CmdNodeServiceServer {
-    const { executor, nodeUiMessageRegistry } = opts
+    const { executor, nodeUiMessageRegistry, authorizeCall } = opts
+    const denied = (): grpc.ServiceError => Object.assign(new Error('caller is not the hub'), {
+        code: grpc.status.PERMISSION_DENIED, details: 'caller is not the hub', metadata: new grpc.Metadata(),
+    })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const allowed = (call: grpc.ServerUnaryCall<any, any> | grpc.ServerDuplexStream<any, any>): boolean =>
+        !authorizeCall || authorizeCall(call)
 
     return {
         invoke(call: grpc.ServerDuplexStream<InvokeClient, InvokeServer>) {
+            if (!allowed(call)) { call.emit('error', denied()); return }
             let svc: RunnableService | null = null
             let stopAdapter: (() => void) | null = null
             let started = false
@@ -192,6 +202,7 @@ export function makeInvokeServerImpl(
             call: grpc.ServerUnaryCall<ConfigReloadRequest, ConfigReloadResponse>,
             callback: grpc.sendUnaryData<ConfigReloadResponse>,
         ) {
+            if (!allowed(call)) { callback(denied(), null); return }
             void (async () => {
                 try {
                     let acknowledged = true
@@ -209,9 +220,10 @@ export function makeInvokeServerImpl(
         },
 
         getManifest(
-            _call: grpc.ServerUnaryCall<GetManifestRequest, NodeManifest>,
+            call: grpc.ServerUnaryCall<GetManifestRequest, NodeManifest>,
             callback: grpc.sendUnaryData<NodeManifest>,
         ) {
+            if (!allowed(call)) { callback(denied(), null); return }
             try {
                 callback(null, executor.getManifest())
             } catch (err) {

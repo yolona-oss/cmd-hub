@@ -113,6 +113,14 @@ describe('HubClientMiddleware', () => {
             address: 'localhost:1', token: 't', nodeId: 'n', nodeName: 'n', version: '1.0.0',
         })
         expect((parsed as any).certFingerprint).toBe('')
+        expect((parsed as any).tls).toEqual({ caCertPath: '', certPath: '', keyPath: '' })
+    })
+
+    it('refuses to connect without TLS config unless insecure', async () => {
+        const app = new TestNodeApp({
+            hub: { address: 'localhost:1', token: 't', nodeId: 'n-1', nodeName: 'n1', version: '1.0.0' },
+        }, manifest, '').use(new HubClientMiddleware())
+        await expect(app.Initialize()).rejects.toThrow(/hub\.tls\.\{caCertPath,certPath,keyPath\} are required/)
     })
 
     it('installs in the Services phase', () => {

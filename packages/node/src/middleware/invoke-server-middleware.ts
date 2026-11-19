@@ -1,4 +1,5 @@
 import * as grpc from '@grpc/grpc-js'
+import * as fs from 'fs'
 import { z } from 'zod'
 import {
     IAppMiddleware,
@@ -10,10 +11,12 @@ import {
     CAP_NodeUiMessageRegistry,
     requireCap,
 } from '@cmd-hub/common'
+import { mTlsFingerprintResolver } from '@cmd-hub/transport'
 import {
     startNodeGrpcServer,
     makeInvokeServerImpl,
     type NodeGrpcServerHandle,
+    type MakeInvokeServerImplOptions,
 } from '../runtime/invoke-server'
 import {
     CAP_NodeExecutor,
@@ -23,12 +26,23 @@ import {
 
 export const InvokeServerConfigSchema = z.object({
     bindAddress: z.string().min(1),
+    /** SHA-256 fingerprint of the hub cert (printed by `npx cmd-hub hub-cert`).
+     *  Only a caller presenting this cert may invoke commands. */
+    hubCertFingerprint: z.string().default(''),
+    tls: z.object({
+        caCertPath: z.string().default(''),
+        certPath: z.string().default(''),
+        keyPath: z.string().default(''),
+    }).default({}),
 })
 
 export type InvokeServerConfig = z.infer<typeof InvokeServerConfigSchema>
 
 export interface InvokeServerMiddlewareOptions {
-    /** Override server credentials. Defaults to insecure (v1). */
+    /** Serve without TLS. Anyone who can reach the port can invoke
+     *  commands — local development and tests only. */
+    insecure?: boolean
+    /** Test-only: override server credentials (skips the hub check). */
     credentials?: grpc.ServerCredentials
 }
 
@@ -65,7 +79,29 @@ export class InvokeServerMiddleware implements IAppMiddleware, ConfigContributor
             )
         }
 
-        const credentials = this.opts.credentials ?? grpc.ServerCredentials.createInsecure()
+        let credentials: grpc.ServerCredentials
+        let authorizeCall: MakeInvokeServerImplOptions['authorizeCall']
+        if (this.opts.credentials) {
+            credentials = this.opts.credentials
+        } else if (this.opts.insecure) {
+            log.warn('InvokeServer: running WITHOUT TLS (insecure: true) — anyone who can reach this port can invoke commands')
+            credentials = grpc.ServerCredentials.createInsecure()
+        } else {
+            const { caCertPath, certPath, keyPath } = cfg.tls
+            if (!caCertPath || !certPath || !keyPath || !cfg.hubCertFingerprint) {
+                throw new Error(
+                    'InvokeServerMiddleware: invokeServer.tls.{caCertPath,certPath,keyPath} and invokeServer.hubCertFingerprint ' +
+                    'are required unless the middleware is created with { insecure: true }',
+                )
+            }
+            credentials = grpc.ServerCredentials.createSsl(
+                fs.readFileSync(caCertPath),
+                [{ cert_chain: fs.readFileSync(certPath), private_key: fs.readFileSync(keyPath) }],
+                true, // require client cert
+            )
+            const peerFingerprint = mTlsFingerprintResolver()
+            authorizeCall = (call) => peerFingerprint(call) === cfg.hubCertFingerprint
+        }
         const nodeUiMessageRegistry = requireCap(
             app,
             CAP_NodeUiMessageRegistry,
@@ -74,12 +110,12 @@ export class InvokeServerMiddleware implements IAppMiddleware, ConfigContributor
         this.handle = await startNodeGrpcServer({
             bindAddress: cfg.bindAddress,
             credentials,
-            impl: makeInvokeServerImpl({ executor, nodeUiMessageRegistry }),
+            impl: makeInvokeServerImpl({ executor, nodeUiMessageRegistry, authorizeCall }),
         })
 
         app.provide(CAP_NodeInvokeServer, this.handle)
         app.provide(CAP_NodeInvokeBoundAddress, this.handle.boundAddress)
-        log.info(`InvokeServer: gRPC bound at ${this.handle.boundAddress} (insecure=${this.opts.credentials === undefined})`)
+        log.info(`InvokeServer: gRPC bound at ${this.handle.boundAddress} (tls=${authorizeCall !== undefined})`)
     }
 
     async uninstall(app: AppLike): Promise<void> {

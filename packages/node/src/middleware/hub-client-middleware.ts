@@ -9,6 +9,7 @@ import {
     log,
     BaseCommandService,
 } from '@cmd-hub/common'
+import { nodeChannelCredentialsFromPaths } from '@cmd-hub/transport'
 import { HubClient, IHubServiceClient } from '../runtime/hub-client'
 import { NodeFileUploader } from '../runtime/file-uploader'
 import { MetricsCollector } from '../manifest/metrics-collector'
@@ -28,6 +29,11 @@ export const HubConfigSchema = z.object({
     version: z.string().min(1),
     certFingerprint: z.string().default(''),
     heartbeatIntervalMs: z.number().int().positive().optional(),
+    tls: z.object({
+        caCertPath: z.string().default(''),
+        certPath: z.string().default(''),
+        keyPath: z.string().default(''),
+    }).default({}),
 })
 
 export type HubConfig = z.infer<typeof HubConfigSchema>
@@ -35,8 +41,10 @@ export type HubConfig = z.infer<typeof HubConfigSchema>
 export interface HubClientMiddlewareOptions {
     /** Test-only: inject a pre-built hub client shim instead of dialing the address. */
     clientOverride?: IHubServiceClient
-    /** Override gRPC channel credentials. Defaults to insecure (v1). */
+    /** Test-only: override gRPC channel credentials. */
     credentials?: grpc.ChannelCredentials
+    /** Dial the hub without TLS — local development and tests only. */
+    insecure?: boolean
     /**
      * Test-only: skip Register + Heartbeat. Used by CmdNodeApp unit tests to
      * exercise middleware plumbing without network I/O.
@@ -93,7 +101,7 @@ export class HubClientMiddleware implements IAppMiddleware, ConfigContributor {
             listenAddress,
             certFingerprint: cfg.certFingerprint || undefined,
             heartbeatIntervalMs: cfg.heartbeatIntervalMs,
-            credentials: this.opts.credentials,
+            credentials: this.resolveCredentials(cfg),
             client: this.opts.clientOverride,
         })
 
@@ -117,6 +125,22 @@ export class HubClientMiddleware implements IAppMiddleware, ConfigContributor {
             `commands: ${manifest.commands.length}`,
         )
         await this.client.connect(manifest, this.metrics)
+    }
+
+    private resolveCredentials(cfg: HubConfig): grpc.ChannelCredentials | undefined {
+        if (this.opts.clientOverride || this.opts.credentials) return this.opts.credentials
+        if (this.opts.insecure) {
+            log.warn('HubClient: dialing the hub WITHOUT TLS (insecure: true)')
+            return grpc.credentials.createInsecure()
+        }
+        const { caCertPath, certPath, keyPath } = cfg.tls
+        if (!caCertPath || !certPath || !keyPath) {
+            throw new Error(
+                'HubClientMiddleware: hub.tls.{caCertPath,certPath,keyPath} are required ' +
+                'unless the middleware is created with { insecure: true }',
+            )
+        }
+        return nodeChannelCredentialsFromPaths({ caCertPath, nodeCertPath: certPath, nodeKeyPath: keyPath })
     }
 
     async uninstall(app: AppLike): Promise<void> {
