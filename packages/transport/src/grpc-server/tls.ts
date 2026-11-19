@@ -74,6 +74,46 @@ export function fingerprintFromDer(raw: Buffer): string | null {
     }
 }
 
+export interface HubClientTlsMaterial {
+    ca: Buffer
+    cert: Buffer
+    key: Buffer
+}
+
+/** Reads the hub's CA + cert + key once; reused for every node channel. */
+export function loadHubClientTls(paths: HubTlsPaths): HubClientTlsMaterial {
+    return {
+        ca: fs.readFileSync(paths.caCertPath),
+        cert: fs.readFileSync(paths.hubCertPath),
+        key: fs.readFileSync(paths.hubKeyPath),
+    }
+}
+
+/** Channel options to pair with `hubToNodeCredentials`. Nodes usually
+ *  register with an IP listen address, and Node's TLS refuses an IP as the
+ *  ServerName; identity is checked by fingerprint, so a fixed name is safe. */
+export const HUB_TO_NODE_CHANNEL_OPTIONS = { 'grpc.ssl_target_name_override': 'cmd-hub-node' } as const
+
+/** Channel credentials for the hub dialing a node. The node's cert must
+ *  chain to the CA AND match the fingerprint it registered with; host
+ *  names are not checked (node certs carry the node name, not a host). */
+export function hubToNodeCredentials(
+    m: HubClientTlsMaterial,
+    expectedNodeFingerprint: string,
+): grpc.ChannelCredentials {
+    return grpc.credentials.createSsl(m.ca, m.key, m.cert, {
+        checkServerIdentity: (_host, cert) => {
+            const fp = fingerprintFromDer(cert.raw)
+            if (!expectedNodeFingerprint || fp !== expectedNodeFingerprint) {
+                return new Error(
+                    `node certificate fingerprint mismatch (expected ${expectedNodeFingerprint || '<none>'}, got ${fp ?? '<unreadable>'})`,
+                )
+            }
+            return undefined
+        },
+    })
+}
+
 function derBufferToPem(der: Buffer): string {
     const base64 = der.toString('base64')
     const lines: string[] = []

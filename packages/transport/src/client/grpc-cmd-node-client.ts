@@ -95,14 +95,14 @@ export class GrpcCmdNodeClient implements ICmdNodeClient {
 export class InMemoryChannelResolver implements NodeChannelResolver {
     private readonly channels = new Map<string, CmdNodeServiceClient>()
 
-    constructor(private readonly makeClient: (addr: string) => CmdNodeServiceClient) {}
+    constructor(private readonly makeClient: (addr: string, nodeId: string) => CmdNodeServiceClient) {}
 
     attach(nodeId: string, listenAddress: string): void {
         const existing = this.channels.get(nodeId)
         if (existing) {
             try { existing.close() } catch { /* ignore */ }
         }
-        this.channels.set(nodeId, this.makeClient(listenAddress))
+        this.channels.set(nodeId, this.makeClient(listenAddress, nodeId))
     }
 
     detach(nodeId: string): void {

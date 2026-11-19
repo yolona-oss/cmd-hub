@@ -30,6 +30,9 @@ import {
     CAP_NodeChannelResolver,
     CAP_GrpcBoundAddress,
     DEFAULT_MAX_GRANT_BYTES,
+    loadHubClientTls,
+    hubToNodeCredentials,
+    HUB_TO_NODE_CHANNEL_OPTIONS,
 } from '@cmd-hub/transport'
 
 export interface GrpcServerMiddlewareOptions {
@@ -37,8 +40,11 @@ export interface GrpcServerMiddlewareOptions {
     insecure?: boolean
 }
 
-/** Hub-side gRPC server. Reads `grpc.{bindAddress,tls.*}`; TLS paths are
- *  required unless `opts.insecure` is set. */
+/** Hub-side gRPC server. Reads `grpc.{bindAddress,maxGrantBytes,tls.*}`; TLS
+ *  paths are required unless `opts.insecure` is set. The same hub cert
+ *  (issued with `npx cmd-hub hub-cert`) authenticates the hub when it dials
+ *  nodes back, and each node's cert is pinned to the fingerprint it
+ *  registered with. */
 export class GrpcServerMiddleware implements IAppMiddleware, ConfigContributor {
     readonly name = 'GrpcServerMiddleware'
     readonly phase = Phase.Transport
@@ -73,9 +79,20 @@ export class GrpcServerMiddleware implements IAppMiddleware, ConfigContributor {
         const aggregator = new ManifestAggregator()
         const metrics = new MetricStore()
         const fileService = new FileService(fileBackend)
-        const resolver = new InMemoryChannelResolver(
-            (addr) => new CmdHubProto.CmdNodeServiceClient(addr, grpc.credentials.createInsecure()),
-        )
+        // Fingerprint each node registered with; the hub pins it when dialing back.
+        const nodeFingerprints = new Map<string, string>()
+        const hubTls = this.opts.insecure ? null : loadHubClientTls({
+            caCertPath: cfg.tls.caCertPath,
+            hubCertPath: cfg.tls.serverCertPath,
+            hubKeyPath: cfg.tls.serverKeyPath,
+        })
+        const resolver = new InMemoryChannelResolver((addr, nodeId) => hubTls
+            ? new CmdHubProto.CmdNodeServiceClient(
+                addr,
+                hubToNodeCredentials(hubTls, nodeFingerprints.get(nodeId) ?? ''),
+                HUB_TO_NODE_CHANNEL_OPTIONS,
+            )
+            : new CmdHubProto.CmdNodeServiceClient(addr, grpc.credentials.createInsecure()))
 
         const credentials = this.opts.insecure
             ? grpc.ServerCredentials.createInsecure()
@@ -95,12 +112,16 @@ export class GrpcServerMiddleware implements IAppMiddleware, ConfigContributor {
             metrics,
             resolveFingerprint: fpResolver,
             maxGrantBytes: cfg.maxGrantBytes,
-            onNodeRegistered: (nodeId, addr) => resolver.attach(nodeId, addr),
+            onNodeRegistered: (nodeId, addr, fingerprint) => {
+                nodeFingerprints.set(nodeId, fingerprint)
+                resolver.attach(nodeId, addr)
+            },
             onNodeDisconnected: (nodeId) => {
                 // Detach BOTH so a reconnect doesn't hit "already attached"
                 // and get the node demoted to DISABLED.
                 resolver.detach(nodeId)
                 aggregator.detach(nodeId)
+                nodeFingerprints.delete(nodeId)
             },
         })
 
