@@ -1,4 +1,4 @@
-import { defineDecoratorMeta, readDecoratorMeta, makeMetaKey } from './metadata'
+import { defineDecoratorMeta, readOwnDecoratorMeta, makeMetaKey } from './metadata'
 import {
     argBranch,
     argLeaf,
@@ -42,7 +42,7 @@ export function CmdArg(metadata: ArgDef = {}) {
         const explicitBranch = metadata.branch !== undefined && metadata.branch !== false
         const isBranch = explicitBranch || isConstructable(metadata.childClass) || isConstructable(reflected)
 
-        const bag = readDecoratorMeta<DecoratorBag>(CMD_ARG_META_KEY, target) ?? {}
+        const bag: DecoratorBag = { ...(readOwnDecoratorMeta<DecoratorBag>(CMD_ARG_META_KEY, target) ?? {}) }
         if (isBranch) {
             const branchOpts: ArgBranchDef =
                 metadata.branch && typeof metadata.branch === 'object'
@@ -117,7 +117,7 @@ function collectBag(cls: new () => object): DecoratorBag {
     let proto = cls.prototype
     const stack: DecoratorBag[] = []
     while (proto && proto !== Object.prototype) {
-        const bag = readDecoratorMeta<DecoratorBag>(CMD_ARG_META_KEY, proto)
+        const bag = readOwnDecoratorMeta<DecoratorBag>(CMD_ARG_META_KEY, proto)
         if (bag) stack.push(bag)
         proto = Object.getPrototypeOf(proto)
     }

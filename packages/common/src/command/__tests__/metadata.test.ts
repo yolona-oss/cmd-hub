@@ -2,6 +2,7 @@ import 'reflect-metadata'
 import {
     defineDecoratorMeta,
     readDecoratorMeta,
+    readOwnDecoratorMeta,
     makeMetaKey,
 } from '../metadata'
 
@@ -47,5 +48,16 @@ describe('defineDecoratorMeta + readDecoratorMeta', () => {
         defineDecoratorMeta(k2, Target, 'two')
         expect(readDecoratorMeta(k1, Target)).toBe('one')
         expect(readDecoratorMeta(k2, Target)).toBe('two')
+    })
+})
+
+describe('readOwnDecoratorMeta', () => {
+    it('ignores metadata inherited through the prototype chain', () => {
+        const k = makeMetaKey('Own-Only')
+        class Parent {}
+        class Child extends Parent {}
+        defineDecoratorMeta(k, Parent.prototype, { a: 1 })
+        expect(readDecoratorMeta(k, Child.prototype)).toEqual({ a: 1 })
+        expect(readOwnDecoratorMeta(k, Child.prototype)).toBeNull()
     })
 })

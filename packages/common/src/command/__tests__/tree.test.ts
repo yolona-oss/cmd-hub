@@ -10,6 +10,7 @@ import {
     type ArgLeaf,
     type ArgBranch,
 } from '../tree'
+import { CmdArg, buildArgTreeFromClass } from '../arg-decorator'
 
 const aiAgent = argBranch({
     model: argLeaf({ type: 'string', choices: ['gpt-4o', 'qwen2.5:7b'] }),
@@ -140,5 +141,24 @@ describe('leaf defaults', () => {
         const flat = new Map([['url', 'x'], ['ai/model', 'big']])
         expect(unflattenArgs(tree, flat, { applyDefaults: true })).toEqual({ limit: 10, url: 'x', ai: { model: 'big' } })
         expect(unflattenArgs(tree, flat)).toEqual({ url: 'x', ai: { model: 'big' } })
+    })
+})
+
+describe('@CmdArg inheritance', () => {
+    class BaseArgs {
+        @CmdArg() a?: string
+    }
+    class ChildArgs extends BaseArgs {
+        @CmdArg() b?: string
+    }
+    const keys = (cls: new () => object) =>
+        [...walkArgLeaves(buildArgTreeFromClass(cls))].map((l) => l.pathKey).sort()
+
+    it('the child sees its own and inherited leaves', () => {
+        expect(keys(ChildArgs)).toEqual(['a', 'b'])
+    })
+
+    it('the parent does not see the child leaves', () => {
+        expect(keys(BaseArgs)).toEqual(['a'])
     })
 })

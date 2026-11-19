@@ -11,6 +11,12 @@ export function readDecoratorMeta<T>(key: symbol, target: object): T | null {
     return Reflect.getMetadata(key, target) ?? null
 }
 
+/** Like `readDecoratorMeta`, but ignores metadata inherited from a parent
+ *  class — use when the caller mutates what it reads. */
+export function readOwnDecoratorMeta<T>(key: symbol, target: object): T | null {
+    return Reflect.getOwnMetadata(key, target) ?? null
+}
+
 /** Metadata key namespace. All cmd-hub decorator keys go through this so
  *  the symbol naming stays consistent: `Symbol.for('cmd-hub.<Decorator>')`. */
 export function makeMetaKey(decoratorName: string): symbol {
