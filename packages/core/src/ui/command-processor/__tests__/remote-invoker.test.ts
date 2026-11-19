@@ -23,7 +23,95 @@ function fakeManifest(nodeId: string, cmd: string): any {
     }
 }
 
+function fakeRegistry() {
+    const map = new Map<string, unknown>()
+    const key = (u: string, s: string) => `${u}:${s}`
+    return {
+        map,
+        setDashboard: (u: string, s: string, d: unknown) => { map.set(key(u, s), d) },
+        getDashboard: (u: string, s: string) => map.get(key(u, s)) as any,
+        removeDashboard: (u: string, s: string) => { map.delete(key(u, s)) },
+        listUserDashboards: () => [],
+    }
+}
+
+function fakeDashboard() {
+    return { attach: jest.fn(async () => {}), detach: jest.fn(async () => {}), onEvent: jest.fn(), sendIntercom: async () => {} } as any
+}
+
+const textEvent = (text: string) => ({
+    seq: 1,
+    uiMessage: {
+        kind: 'text', payloadJson: Buffer.from(JSON.stringify({ text })), severity: '',
+        compatibilityId: 'cmd-hub.builtin.text', version: '1.0.0',
+    },
+} as any)
+
 describe('RemoteCmdInvoker', () => {
+    it('closes the log, detaches and unregisters when the event stream throws', async () => {
+        const agg = new ManifestAggregator()
+        agg.attach(fakeManifest('A', 'echo'))
+        const appended: SessionLogEntry[] = []
+        const repo: ISessionLogRepo = {
+            async append(entries) { appended.push(...entries) },
+            async read() { return [] }, async latestSeq() { return -1 },
+            async deleteBySession() { return 0 }, async listSessions() { return [] },
+        }
+        const registry = fakeRegistry()
+        const dashboard = fakeDashboard()
+        const client: ICmdNodeClient = {
+            invoke: async () => ({
+                sessionId: 's', send: async () => {}, cancel: async () => {},
+                async *events() { yield textEvent('first'); throw new Error('stream broke') },
+            }),
+        }
+        const invoker = new RemoteCmdInvoker({ aggregator: agg, client, createDashboard: () => dashboard, sessionLogRepo: repo })
+
+        await expect(invoker.invoke({
+            command: 'echo', args: {}, userId: 'u', uiHandle: { ctx: {}, uiImpl: {} as any },
+            dashboardRegistry: registry as any,
+        })).rejects.toThrow('stream broke')
+        expect(appended).toHaveLength(1)
+        expect(dashboard.detach).toHaveBeenCalled()
+        expect(registry.map.size).toBe(0)
+    })
+
+    it('a finishing run does not remove a newer run\'s dashboard', async () => {
+        const agg = new ManifestAggregator()
+        agg.attach(fakeManifest('A', 'echo'))
+        const registry = fakeRegistry()
+        const gates: Array<() => void> = []
+        const client: ICmdNodeClient = {
+            invoke: async () => {
+                let open!: () => void
+                const gate = new Promise<void>((r) => { open = r })
+                gates.push(open)
+                return {
+                    sessionId: 's', send: async () => {}, cancel: async () => {},
+                    async *events() { await gate; yield { seq: 1, done: { finalMessage: 'ok' } } as any },
+                }
+            },
+        }
+        const dashboards = [fakeDashboard(), fakeDashboard()]
+        let n = 0
+        const invoker = new RemoteCmdInvoker({ aggregator: agg, client, createDashboard: () => dashboards[n++] })
+        const run = () => invoker.invoke({
+            command: 'echo', args: {}, userId: 'u', uiHandle: { ctx: {}, uiImpl: {} as any },
+            dashboardRegistry: registry as any,
+        })
+
+        const first = run()
+        await new Promise((r) => setTimeout(r, 10))
+        const second = run()
+        await new Promise((r) => setTimeout(r, 10))
+        gates[0]()
+        await first
+        expect(registry.getDashboard('u', 'echo')).toBe(dashboards[1])
+        gates[1]()
+        await second
+        expect(registry.map.size).toBe(0)
+    })
+
     it('fails fast when no pool member exists', async () => {
         const agg = new ManifestAggregator()
         const client: ICmdNodeClient = {
@@ -189,7 +277,7 @@ describe('RemoteCmdInvoker', () => {
         const removeSpy = jest.fn()
         const registry = {
             setDashboard: setSpy,
-            getDashboard: () => undefined,
+            getDashboard: () => dashboard,
             removeDashboard: removeSpy,
             listUserDashboards: () => [],
         }
@@ -226,7 +314,7 @@ describe('RemoteCmdInvoker', () => {
         const removeSpy = jest.fn()
         const registry = {
             setDashboard: jest.fn(),
-            getDashboard: () => undefined,
+            getDashboard: () => dashboard,
             removeDashboard: removeSpy,
             listUserDashboards: () => [],
         }

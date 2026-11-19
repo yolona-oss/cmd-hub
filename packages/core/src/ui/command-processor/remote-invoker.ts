@@ -114,40 +114,47 @@ export class RemoteCmdInvoker {
         })
         input.dashboardRegistry?.setDashboard(input.userId, input.command, dashboard)
 
-        // Wire the session log writer if a repo is available. Replay
-        // existing entries to the dashboard BEFORE attach + before the
-        // live event loop so the user sees historical state immediately.
         const writer = this.deps.sessionLogRepo
             ? new SessionLogWriter(this.deps.sessionLogRepo, sessionId)
             : null
-        if (writer) await writer.seedSeqFromExisting()
-        if (this.deps.sessionLogRepo && isResume) {
-            try {
-                const existing = await this.deps.sessionLogRepo.read(sessionId)
-                for (const entry of existing) {
-                    const msg = {
-                        kind: entry.kind,
-                        severity: entry.severity,
-                        ...entry.payload,
-                    } as unknown as UiMessage
-                    dashboard.onEvent({
-                        kind: 'uiMessage',
-                        message: msg,
-                        compatibilityId: entry.compatibilityId,
-                        version: entry.version,
-                    })
-                }
-                if (existing.length > 0) {
-                    log.info(`RemoteCmdInvoker: replayed ${existing.length} log entries for session=${sessionId}`)
-                }
-            } catch (e) {
-                log.warn(`RemoteCmdInvoker: replay failed for session=${sessionId}: ${(e as Error).message}`)
-            }
+        let sawDone = false
+        let detached = false
+        const detachOnce = async () => {
+            if (detached) return
+            detached = true
+            try { await dashboard.detach() } catch { /* ignore */ }
         }
 
-        await dashboard.attach()
-
         try {
+            // Replay existing log entries to the dashboard BEFORE attach + before
+            // the live event loop so the user sees historical state immediately.
+            if (writer) await writer.seedSeqFromExisting()
+            if (this.deps.sessionLogRepo && isResume) {
+                try {
+                    const existing = await this.deps.sessionLogRepo.read(sessionId)
+                    for (const entry of existing) {
+                        const msg = {
+                            kind: entry.kind,
+                            severity: entry.severity,
+                            ...entry.payload,
+                        } as unknown as UiMessage
+                        dashboard.onEvent({
+                            kind: 'uiMessage',
+                            message: msg,
+                            compatibilityId: entry.compatibilityId,
+                            version: entry.version,
+                        })
+                    }
+                    if (existing.length > 0) {
+                        log.info(`RemoteCmdInvoker: replayed ${existing.length} log entries for session=${sessionId}`)
+                    }
+                } catch (e) {
+                    log.warn(`RemoteCmdInvoker: replay failed for session=${sessionId}: ${(e as Error).message}`)
+                }
+            }
+
+            await dashboard.attach()
+
             let handle: Awaited<ReturnType<ICmdNodeClient['invoke']>>
             try {
                 handle = await this.deps.client.invoke(pick.nodeId, {
@@ -159,7 +166,7 @@ export class RemoteCmdInvoker {
                 })
             } catch (e) {
                 log.error(`RemoteCmdInvoker: /${input.command} on "${pick.nodeId}" failed to open: ${(e as Error)?.message ?? e}`)
-                try { await dashboard.detach() } catch { /* ignore */ }
+                await detachOnce()
                 return {
                     success: false,
                     markup: { text: `invocation failed: ${(e as Error).message}` },
@@ -174,7 +181,6 @@ export class RemoteCmdInvoker {
 
             let finalText = ''
             let errored = false
-            let sawDone = false
             let validationFailure: RemoteInvokeResult['validationFailed']
             for await (const e of handle.events()) {
                 // ValidationFailed is terminal AND distinct: surface to caller
@@ -230,18 +236,11 @@ export class RemoteCmdInvoker {
                     finalText = e.done.finalMessage ?? ''
                 }
             }
-            // Final flush so the trailing batch lands. Always close, even on
-            // error paths, so the buffer doesn't stay around.
-            if (writer) {
-                try { await writer.close() } catch { /* logged inside */ }
-            }
             // Stream closed without `done` (node crash/disconnect): force terminal state.
-            if (!sawDone) {
-                try { await dashboard.detach() } catch { /* ignore */ }
-            }
+            if (!sawDone) await detachOnce()
 
             if (validationFailure) {
-                try { await dashboard.detach() } catch { /* ignore */ }
+                await detachOnce()
                 return {
                     success: false,
                     markup: { text: `${validationFailure.argPath}: ${validationFailure.message}` },
@@ -258,7 +257,16 @@ export class RemoteCmdInvoker {
             }
             return { success: true, markup: { text: finalText }, messageType: 'dashboard' }
         } finally {
-            input.dashboardRegistry?.removeDashboard(input.userId, input.command)
+            // Final flush so the trailing batch lands, on every exit path.
+            if (writer) {
+                try { await writer.close() } catch { /* logged inside */ }
+            }
+            if (!sawDone) await detachOnce()
+            // Only remove our own entry: a newer run of the same command may
+            // have registered its dashboard under the same key.
+            if (input.dashboardRegistry?.getDashboard(input.userId, input.command) === dashboard) {
+                input.dashboardRegistry.removeDashboard(input.userId, input.command)
+            }
         }
     }
 
