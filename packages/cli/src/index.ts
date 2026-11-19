@@ -9,6 +9,7 @@ import {
     loadCA,
     writeCA,
     signNodeCert,
+    signHubCert,
     CmdNodeRegistry,
     InternalTokenVerifier,
 } from '@cmd-hub/transport'
@@ -158,6 +159,25 @@ program
         const ca = createCA(opts.cn as string)
         writeCA(ca, keyPath, certPath)
         console.log(`CA written: key=${keyPath} cert=${certPath}`)
+    })
+
+/* ---- hub-cert ---- */
+
+program
+    .command('hub-cert')
+    .description("Sign the hub's TLS certificate (server + client auth) with the CA.")
+    .requiredOption('--ca-key <path>', 'path to CA private key')
+    .requiredOption('--ca-cert <path>', 'path to CA certificate')
+    .requiredOption('--out-dir <dir>', 'directory to write hub.key + hub.crt')
+    .requiredOption('--host <host...>', 'DNS name(s) or IP(s) nodes use to reach the hub')
+    .action((opts: { caKey: string, caCert: string, outDir: string, host: string[] }) => {
+        const ca = loadCA(opts.caKey, opts.caCert)
+        const material = signHubCert(ca, opts.host)
+        const outDir = path.resolve(opts.outDir)
+        fs.mkdirSync(outDir, { recursive: true })
+        fs.writeFileSync(path.join(outDir, 'hub.key'), material.keyPem, { mode: 0o600 })
+        fs.writeFileSync(path.join(outDir, 'hub.crt'), material.certPem)
+        console.log(JSON.stringify({ fingerprint: material.fingerprint }, null, 2))
     })
 
 /* ---- node-add ---- */

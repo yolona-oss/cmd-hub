@@ -40,7 +40,6 @@ export function nodeChannelCredentialsFromPaths(paths: ClientTlsPaths): grpc.Cha
  * insecure default relies on a metadata header instead.
  */
 export function mTlsFingerprintResolver(): FingerprintResolver {
-    const verifier = new InternalCertVerifier()
     return (call: ServerUnaryCall<unknown, unknown> | ServerDuplexStream<unknown, unknown>) => {
         // grpc-js exposes the peer cert via the call's getPeer() helper only
         // as a string (e.g. "ipv4:1.2.3.4:port"); the actual cert is available
@@ -61,13 +60,17 @@ export function mTlsFingerprintResolver(): FingerprintResolver {
         if (!getter) return null
         const certInfo = getter.call(session, true) as { raw?: Buffer } | undefined
         if (!certInfo?.raw) return null
-        // Convert DER to PEM so InternalCertVerifier can fingerprint it uniformly.
-        const pem = derBufferToPem(certInfo.raw)
-        try {
-            return verifier.fingerprint(pem)
-        } catch {
-            return null
-        }
+        return fingerprintFromDer(certInfo.raw)
+    }
+}
+
+/** SHA-256 fingerprint (lowercase hex) of a DER certificate, or null if it
+ *  can't be parsed. Same format as `fingerprint256` and the registry. */
+export function fingerprintFromDer(raw: Buffer): string | null {
+    try {
+        return new InternalCertVerifier().fingerprint(derBufferToPem(raw))
+    } catch {
+        return null
     }
 }
 

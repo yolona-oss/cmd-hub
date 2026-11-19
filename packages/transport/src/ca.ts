@@ -1,6 +1,7 @@
 import * as forge from 'node-forge'
 import * as fs from 'fs'
 import * as path from 'path'
+import { isIP } from 'net'
 
 /**
  * Helpers for the hub's internal CA. v1 only — v2 accepts externally-signed
@@ -65,36 +66,51 @@ export function createCA(commonName = 'cmd-hub-ca'): CAMaterial {
     }
 }
 
-/** Sign a node cert with the CA's key. `nodeId` becomes the Common Name. */
-export function signNodeCert(
+function signLeafCert(
     ca: CAMaterial,
-    nodeId: string,
+    commonName: string,
+    extraExtensions: object[] = [],
 ): NodeCertMaterial {
     const caKey  = forge.pki.privateKeyFromPem(ca.keyPem)
     const caCert = forge.pki.certificateFromPem(ca.certPem)
 
-    const nodeKeys = forge.pki.rsa.generateKeyPair(DEFAULT_KEY_BITS)
+    const keys = forge.pki.rsa.generateKeyPair(DEFAULT_KEY_BITS)
     const cert = forge.pki.createCertificate()
-    cert.publicKey = nodeKeys.publicKey
+    cert.publicKey = keys.publicKey
     // Random-looking serial; uniqueness inside one CA is enough for our purposes.
     cert.serialNumber = Buffer.from(forge.random.getBytesSync(8), 'binary').toString('hex')
     cert.validity.notBefore = new Date()
     cert.validity.notAfter  = addYears(cert.validity.notBefore, DEFAULT_VALIDITY_YEARS)
-    cert.setSubject(attrsFor(nodeId))
+    cert.setSubject(attrsFor(commonName))
     cert.setIssuer(caCert.subject.attributes)
     cert.setExtensions([
         { name: 'basicConstraints', cA: false },
         { name: 'keyUsage', digitalSignature: true, keyEncipherment: true },
         { name: 'extKeyUsage', clientAuth: true, serverAuth: true },
+        ...extraExtensions,
     ])
     cert.sign(caKey, forge.md.sha256.create())
 
     const certPem = forge.pki.certificateToPem(cert)
     return {
-        keyPem:  forge.pki.privateKeyToPem(nodeKeys.privateKey),
+        keyPem:  forge.pki.privateKeyToPem(keys.privateKey),
         certPem,
         fingerprint: fingerprint256(certPem),
     }
+}
+
+/** Sign a node cert with the CA's key. `nodeId` becomes the Common Name. */
+export function signNodeCert(ca: CAMaterial, nodeId: string): NodeCertMaterial {
+    return signLeafCert(ca, nodeId)
+}
+
+/** Sign the hub's cert. It serves node → hub calls and authenticates the
+ *  hub on hub → node calls, so it carries both server and client auth.
+ *  `hosts` are the DNS names / IPs nodes dial; the first is the CN. */
+export function signHubCert(ca: CAMaterial, hosts: readonly string[]): NodeCertMaterial {
+    if (hosts.length === 0) throw new Error('signHubCert: at least one host is required')
+    const altNames = hosts.map((h) => (isIP(h) !== 0 ? { type: 7, ip: h } : { type: 2, value: h }))
+    return signLeafCert(ca, hosts[0], [{ name: 'subjectAltName', altNames }])
 }
 
 /** Read CA from disk. */
