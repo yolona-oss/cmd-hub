@@ -106,6 +106,7 @@ export function makeInvokeServerImpl(
             let svc: RunnableService | null = null
             let stopAdapter: (() => void) | null = null
             let started = false
+            let cancelled = false
             let closed = false
 
             const closeStream = () => {
@@ -150,6 +151,15 @@ export function makeInvokeServerImpl(
                                 closeStream()
                                 return
                             }
+                            if (cancelled) {
+                                // The hub cancelled or hung up while we were
+                                // still creating the service: never start it.
+                                if (typeof svc.terminate === 'function') {
+                                    try { await svc.terminate() } catch { /* ignore */ }
+                                }
+                                closeStream()
+                                return
+                            }
                             stopAdapter = adaptService(svc, writer, nodeUiMessageRegistry)
                             if (typeof svc.Initialize === 'function') {
                                 try { await svc.Initialize() } catch (err) {
@@ -166,6 +176,10 @@ export function makeInvokeServerImpl(
                             return
                         }
                         if (!svc) {
+                            if (started && msg.cancel !== undefined) {
+                                cancelled = true
+                                return
+                            }
                             writer(rpcErrorEnvelope(0, 'received InvokeClient message before InvokeStart'))
                             closeStream()
                             return
@@ -181,6 +195,7 @@ export function makeInvokeServerImpl(
             call.on('end', () => {
                 // Client half-closed. Terminate the service if still running.
                 void (async () => {
+                    if (!svc) cancelled = true
                     if (svc && typeof svc.terminate === 'function') {
                         try { await svc.terminate() } catch { /* ignore */ }
                     }
@@ -190,6 +205,7 @@ export function makeInvokeServerImpl(
 
             call.on('error', () => {
                 void (async () => {
+                    if (!svc) cancelled = true
                     if (svc && typeof svc.terminate === 'function') {
                         try { await svc.terminate() } catch { /* ignore */ }
                     }
