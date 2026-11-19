@@ -11,6 +11,9 @@ type NodeManifest = CmdHubProto.NodeManifest
 type WriteGrantRequest = CmdHubProto.WriteGrantRequest
 type WriteGrantResponse = CmdHubProto.WriteGrant
 
+/** Register responses use 1 for ACTIVE. */
+const ASSIGNED_ACTIVE = 1
+
 /** Minimal slice of the generated client the runtime uses. Tests swap this
  *  out for in-process fakes. */
 export interface IHubServiceClient {
@@ -48,6 +51,10 @@ export interface HubClientOptions {
     certFingerprint?: string
     heartbeatIntervalMs?: number
     credentials?: grpc.ChannelCredentials
+    /** First reconnect delay after the heartbeat drops or Register says PENDING. Default 1000. */
+    reconnectInitialMs?: number
+    /** Upper bound for the doubling reconnect delay. Default 60000. */
+    reconnectMaxMs?: number
     /** Test seam. */
     client?: IHubServiceClient
 }
@@ -58,6 +65,12 @@ export class HubClient {
     private hbStream: grpc.ClientDuplexStream<HeartbeatClient, HeartbeatServer> | null = null
     private hbTimer: NodeJS.Timeout | null = null
     private _registerResponse: RegisterResponse | null = null
+    private sessionToken = ''
+    private manifest: NodeManifest | null = null
+    private metrics: MetricsCollector | null = null
+    private reconnectTimer: NodeJS.Timeout | null = null
+    private closing = false
+    private backoffMs: number
 
     constructor(private readonly opts: HubClientOptions) {
         if (!opts.address) throw new Error('HubClient: address is required')
@@ -68,12 +81,26 @@ export class HubClient {
             this.client = opts.client
             this.ownsClient = false
         } else {
-            const creds = opts.credentials ?? grpc.credentials.createInsecure()
+            if (!opts.credentials) {
+                throw new Error('HubClient: credentials are required (pass grpc.credentials.createInsecure() explicitly for insecure mode)')
+            }
+            const creds = opts.credentials
             this.client = wrapGeneratedClient(
                 new CmdHubProto.CmdHubServiceClient(opts.address, creds),
             )
             this.ownsClient = true
         }
+        this.backoffMs = opts.reconnectInitialMs ?? 1000
+    }
+
+    private callMetadata(): grpc.Metadata {
+        const md = new grpc.Metadata()
+        md.set('x-cmdhub-node-id', this.opts.nodeId)
+        if (this.opts.certFingerprint) {
+            md.set('x-cmdhub-node-fingerprint', this.opts.certFingerprint)
+        }
+        if (this.sessionToken) md.set('x-cmdhub-session', this.sessionToken)
+        return md
     }
 
     get registerResponse(): RegisterResponse | null {
@@ -81,11 +108,7 @@ export class HubClient {
     }
 
     async register(manifest: NodeManifest): Promise<RegisterResponse> {
-        const md = new grpc.Metadata()
-        if (this.opts.certFingerprint) {
-            md.set('x-cmdhub-node-fingerprint', this.opts.certFingerprint)
-        }
-        md.set('x-cmdhub-node-id', this.opts.nodeId)
+        const md = this.callMetadata()
 
         const req: RegisterRequest = {
             nodeId: this.opts.nodeId,
@@ -100,17 +123,56 @@ export class HubClient {
             })
         })
         this._registerResponse = resp
+        this.sessionToken = resp.sessionToken
         log.info(`HubClient: registered (assignedState=${resp.assignedState}, pollInterval=${resp.pollIntervalMs}ms)`)
         return resp
     }
 
+    /** Register, then heartbeat while ACTIVE. Keeps the node connected:
+     *  a dropped heartbeat or a PENDING answer schedules a re-register
+     *  with exponential backoff until `close()`. Throws only if the first
+     *  Register call itself fails. */
+    async connect(manifest: NodeManifest, metrics: MetricsCollector): Promise<RegisterResponse> {
+        this.manifest = manifest
+        this.metrics = metrics
+        this.closing = false
+        const resp = await this.register(manifest)
+        this.afterRegister(resp)
+        return resp
+    }
+
+    private afterRegister(resp: RegisterResponse): void {
+        if (resp.assignedState === ASSIGNED_ACTIVE) {
+            this.backoffMs = this.opts.reconnectInitialMs ?? 1000
+            this.startHeartbeat(this.metrics!)
+            return
+        }
+        log.info(`HubClient: node is not active yet (assignedState=${resp.assignedState}); retrying registration`)
+        this.scheduleReconnect()
+    }
+
+    private scheduleReconnect(): void {
+        if (this.closing || this.reconnectTimer || !this.manifest) return
+        const jitter = 0.8 + Math.random() * 0.4
+        const delay = Math.round(this.backoffMs * jitter)
+        this.backoffMs = Math.min(this.backoffMs * 2, this.opts.reconnectMaxMs ?? 60_000)
+        this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null
+            if (this.closing) return
+            this.register(this.manifest!).then(
+                (resp) => this.afterRegister(resp),
+                (err) => {
+                    log.warn(`HubClient: re-register failed: ${(err as Error)?.message ?? err}`)
+                    this.scheduleReconnect()
+                },
+            )
+        }, delay)
+        this.reconnectTimer.unref?.()
+    }
+
     startHeartbeat(metrics: MetricsCollector): void {
         if (this.hbStream || this.hbTimer) return
-        const md = new grpc.Metadata()
-        md.set('x-cmdhub-node-id', this.opts.nodeId)
-        if (this.opts.certFingerprint) {
-            md.set('x-cmdhub-node-fingerprint', this.opts.certFingerprint)
-        }
+        const md = this.callMetadata()
         const intervalMs = this.opts.heartbeatIntervalMs ??
             (this._registerResponse?.pollIntervalMs && this._registerResponse.pollIntervalMs > 0
                 ? this._registerResponse.pollIntervalMs
@@ -124,10 +186,12 @@ export class HubClient {
         stream.on('error', (e) => {
             log.warn(`HubClient: heartbeat errored: ${(e as Error)?.message ?? e}`)
             this.stopHeartbeat()
+            this.scheduleReconnect()
         })
         stream.on('end', () => {
             log.info('HubClient: heartbeat ended')
             this.stopHeartbeat()
+            this.scheduleReconnect()
         })
 
         const tick = () => {
@@ -152,11 +216,7 @@ export class HubClient {
      *  `FileHandle`. The HubClient is just the gRPC pipe — uploaders
      *  drive the rest of the protocol. */
     async createWriteGrant(req: WriteGrantRequest): Promise<WriteGrantResponse> {
-        const md = new grpc.Metadata()
-        md.set('x-cmdhub-node-id', this.opts.nodeId)
-        if (this.opts.certFingerprint) {
-            md.set('x-cmdhub-node-fingerprint', this.opts.certFingerprint)
-        }
+        const md = this.callMetadata()
         return new Promise((resolve, reject) => {
             this.client.createWriteGrant(req, md, (err, resp) => {
                 if (err) reject(err); else resolve(resp)
@@ -177,6 +237,11 @@ export class HubClient {
     }
 
     async close(): Promise<void> {
+        this.closing = true
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer)
+            this.reconnectTimer = null
+        }
         this.stopHeartbeat()
         if (this.ownsClient) {
             try { this.client.close() } catch { /* ignore */ }

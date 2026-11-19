@@ -116,9 +116,7 @@ export class HubClientMiddleware implements IAppMiddleware, ConfigContributor {
             `(${manifest.publishedCapabilities.join(', ') || 'none'}); ` +
             `commands: ${manifest.commands.length}`,
         )
-        await this.client.register(manifest)
-        log.info(`HubClient: registered; starting heartbeat (interval ${cfg.heartbeatIntervalMs ?? 'default'} ms)`)
-        this.client.startHeartbeat(this.metrics)
+        await this.client.connect(manifest, this.metrics)
     }
 
     async uninstall(app: AppLike): Promise<void> {
