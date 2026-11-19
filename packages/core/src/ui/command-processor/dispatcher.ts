@@ -1,23 +1,25 @@
-import { WithInit } from "@cmd-hub/common";
-import { validateWithNeighborsMap } from "@cmd-hub/common";
-import { BaseUIContext } from "../../ui/types";
+import 'reflect-metadata'
 
-/** Hub-side view of one cmd-node command. The aggregator decodes
- *  the proto on `attach` (see cmd-hub-service-impl.ts toAggregated),
- *  so consumers receive an already-decoded `ArgTree` — no
- *  further proto decoding needed. */
-export interface RemoteCommandSpec {
-    name: string
-    description: string
-    argsTree?: ArgTree
-}
+import { WithInit, Chain, isContainsAll, anyToString, validateWithNeighborsMap } from "@cmd-hub/common";
+import type {
+    IManagerRepo,
+    IAccountRepo,
+    IInvitationLinkRepo,
+    ISessionLogRepo,
+    ICmdAliasRepo,
+    IPendingDeleteRepo,
+    CapabilityKey,
+} from "@cmd-hub/common";
+import { argBranch, buildArgTreeFromClass, walkArgLeaves, type ArgTree } from "@cmd-hub/common";
+import type { ManifestAggregator } from '@cmd-hub/transport'
 
 import log from '../../application/logger';
+import { BaseUIContext } from "../../ui/types";
+import { BaseCommandService } from "../../ui/types/command/service";
+import { isOneShot, isService, IUICommandProcessed } from "../../ui/types/command";
+import { IUI, UiUnicodeSymbols } from "../../ui";
 
 import { CommandSequenceHandler } from "./sequence-handler";
-import { BaseCommandService } from "../../ui/types/command/service";
-
-import { Chain } from "@cmd-hub/common";
 import {
     IUICommandEntry,
     IHandleResult,
@@ -30,31 +32,8 @@ import {
     HandleCmdBuilder,
     HandleSequenceCommand
 } from "./handlers";
-import { isContainsAll } from "@cmd-hub/common";
-import { anyToString } from "@cmd-hub/common";
-import type {
-    IManagerRepo,
-    IAccountRepo,
-    IInvitationLinkRepo,
-    ISessionLogRepo,
-    ICmdAliasRepo,
-    IPendingDeleteRepo,
-    CapabilityKey,
-} from "@cmd-hub/common";
-import { isOneShot, isService, IUICommandProcessed } from "../../ui/types/command";
-import { argBranch, buildArgTreeFromClass, walkArgLeaves, type ArgTree } from "@cmd-hub/common";
-
-export interface DispatcherRepos {
-    readonly manager: IManagerRepo
-    readonly account: IAccountRepo
-    readonly invitationLink: IInvitationLinkRepo
-    readonly cmdAlias: ICmdAliasRepo
-    readonly pendingDelete: IPendingDeleteRepo
-    /** Optional. Set when storage middleware exposes
-     *  `CAP_SessionLogRepo`; absent in test harnesses without storage. */
-    readonly sessionLog?: ISessionLogRepo
-}
-
+import { HandleCommandAlias } from "./handlers/alias";
+import { ICommandHandlerChain } from "./handlers/abstract-handler";
 import {
     SetVariableCommand,
     GetVariableCommand,
@@ -84,15 +63,37 @@ import {
     InviteCommand,
     LogCommand,
 } from "./built-in-cmd";
-
-import 'reflect-metadata'
-
 import { BuiltInCommandNames, toRegister } from "./built-in-cmd";
 import { RemoteCmdInvoker } from "./remote-invoker"
-import { IUI, UiUnicodeSymbols } from "../../ui";
-import { HandleCommandAlias } from "./handlers/alias";
-import { ICommandHandlerChain } from "./handlers/abstract-handler";
 import { ServiceDashboard } from "./dashboard";
+import { tokenizeCommandArgs } from './arg-tokens'
+
+/** Hub-side view of one cmd-node command. The aggregator decodes
+ *  the proto on `attach` (see cmd-hub-service-impl.ts toAggregated),
+ *  so consumers receive an already-decoded `ArgTree` — no
+ *  further proto decoding needed. */
+export interface RemoteCommandSpec {
+    name: string
+    description: string
+    argsTree?: ArgTree
+}
+
+export interface DispatcherRepos {
+    readonly manager: IManagerRepo
+    readonly account: IAccountRepo
+    readonly invitationLink: IInvitationLinkRepo
+    readonly cmdAlias: ICmdAliasRepo
+    readonly pendingDelete: IPendingDeleteRepo
+    /** Optional. Set when storage middleware exposes
+     *  `CAP_SessionLogRepo`; absent in test harnesses without storage. */
+    readonly sessionLog?: ISessionLogRepo
+}
+
+/** The aggregator surface the dispatcher reads. `findCommand` stays optional
+ *  for older test fixtures that mock only `listManifests`. */
+type DispatcherAggregator =
+    Pick<ManifestAggregator, 'listManifests' | 'configModuleOwners'>
+    & Partial<Pick<ManifestAggregator, 'findCommand'>>
 
 /** Hub-side index of live dashboards keyed by (userId, serviceName).
  *  RemoteCmdInvoker registers each dashboard it spawns so UI callback
@@ -129,22 +130,7 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
     private cmdBuilder: CommandBuilder
     /** Null in bootstrap-only tests that never attach a node. */
     private _remoteInvoker: RemoteCmdInvoker | null = null
-    private _manifestAggregator: {
-        listManifests(): Array<{
-            commands: Array<{
-                name: string
-                description: string
-                args: ArgTree
-            }>
-            services?: Array<{ command?: { name?: string } }>
-        }>
-        findCommand?(name: string): {
-            name: string
-            description: string
-            args: ArgTree
-        } | undefined
-        configModuleOwners(module: string): string[]
-    } | null = null
+    private _manifestAggregator: DispatcherAggregator | null = null
     private _nodeClient: { configReload?(nodeId: string, moduleName: string): Promise<void> } | null = null
     private _repos: DispatcherRepos | null = null
     private chain: ICommandHandlerChain<UIContextType>
@@ -166,7 +152,7 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
         this._remoteInvoker = invoker
     }
 
-    attachManifestAggregator(agg: NonNullable<typeof this._manifestAggregator>): void {
+    attachManifestAggregator(agg: DispatcherAggregator): void {
         this._manifestAggregator = agg
     }
 
@@ -229,14 +215,9 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
     }
 
     public async handleCommand(command: string, userText: string, ctx: UIContextType, uiImpl: IUI<UIContextType>): Promise<IHandleResult> {
-        const splited = userText.trim().split(" ")
-        // Rewrite `name=value` → `--name value` so the builder grammar stays one shape.
-        const args = splited.slice(1).flatMap((tok) => {
-            if (tok.startsWith('-')) return [tok]
-            const eq = tok.indexOf('=')
-            if (eq <= 0) return [tok]
-            return [`--${tok.slice(0, eq)}`, tok.slice(eq + 1)]
-        })
+        command = command.split(' ')[0]
+        const rest = userText.trim().split(/\s+/).slice(1).join(' ')
+        const args = tokenizeCommandArgs(rest, this.getCommandTree(command))
         const _userId = ctx.manager?.userId
 
         if (!_userId) {
@@ -248,7 +229,6 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
             }
         }
 
-        command = command.split(" ")[0]
         try {
             return await this.chain.handle({
                 dispatcher: this,
@@ -293,7 +273,7 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
     }
 
     private validateCmdName(command: string) {
-        if (command in this.cmd_registry) {
+        if (this.cmd_registry.has(command)) {
             throw new Error("CommandHandler.register() command already registered: " + command);
         }
     }
@@ -317,33 +297,33 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
 
     done() {
         this.registerMany([
-            toRegister(SetVariableCommand as any, this),
-            toRegister(RemoveVariableCommand as any, this),
-            toRegister(GetVariableCommand as any, this),
+            toRegister(SetVariableCommand, this),
+            toRegister(RemoveVariableCommand, this),
+            toRegister(GetVariableCommand, this),
 
-            toRegister(ServiceStopCommand as any, this),
-            toRegister(ServiceRunCommand as any, this),
-            toRegister(ServiceSendMsgCommand as any, this),
-            toRegister(ServiceListCommand as any, this),
+            toRegister(ServiceStopCommand, this),
+            toRegister(ServiceRunCommand, this),
+            toRegister(ServiceSendMsgCommand, this),
+            toRegister(ServiceListCommand, this),
 
-            toRegister(NextInSeqCommand as any, this),
-            toRegister(BackInSeqCommand as any, this),
-            toRegister(CancelSeqCommand as any, this),
+            toRegister(NextInSeqCommand, this),
+            toRegister(BackInSeqCommand, this),
+            toRegister(CancelSeqCommand, this),
 
-            toRegister(ConcreetHelp as any, this),
-            toRegister(CommonHelp as any, this),
+            toRegister(ConcreetHelp, this),
+            toRegister(CommonHelp, this),
 
-            toRegister(AliasCommand as any, this),
-            toRegister(UnaliasCommand as any, this),
-            toRegister(ListAliases as any, this),
+            toRegister(AliasCommand, this),
+            toRegister(UnaliasCommand, this),
+            toRegister(ListAliases, this),
 
-            toRegister(CalibrateCommand as any, this),
-            toRegister(DashboardCommand as any, this),
-            toRegister(SArgsCommand as any, this),
-            toRegister(ConfigCommand as any, this),
-            toRegister(SInfoCommand as any, this),
-            toRegister(InviteCommand as any, this),
-            toRegister(LogCommand as any, this),
+            toRegister(CalibrateCommand, this),
+            toRegister(DashboardCommand, this),
+            toRegister(SArgsCommand, this),
+            toRegister(ConfigCommand, this),
+            toRegister(SInfoCommand, this),
+            toRegister(InviteCommand, this),
+            toRegister(LogCommand, this),
         ])
 
         const cbNames = Array.from(this.cmd_registry.keys())
@@ -373,21 +353,35 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
         this.setInitialized()
     }
 
-    async stopAllServices() {
+    async stopAllServices(timeoutMs = 30_000) {
         for (const [userId, services] of this.active_services) {
-            log.info(" -- Stoping services for user: " + userId)
-            const terminatePromises = []
-            for (const s of services) {
-                log.info("  -- terminating service: " + s.name)
-                await s.terminate()
-                terminatePromises.push(
-                    new Promise(resolve => s.on("done", resolve))
-                )
-            }
-            await Promise.all(terminatePromises)
-            log.info("  -- All services for user: " + userId + " stopped")
+            log.info(` -- Stopping services for user: ${userId}`)
+            await Promise.all(services.map((s) => this._stopService(s, timeoutMs)))
+            log.info(`  -- All services for user: ${userId} stopped`)
         }
-        log.info(" -- All services stopped")
+        log.info(' -- All services stopped')
+    }
+
+    /** Listens for `done` BEFORE terminating — `terminate()` emits it itself. */
+    private async _stopService(s: BaseCommandService<any>, timeoutMs: number): Promise<void> {
+        log.info(`  -- terminating service: ${s.name}`)
+        let timer: NodeJS.Timeout | undefined
+        const done = new Promise<void>((resolve) => { s.once('done', () => resolve()) })
+        const timeout = new Promise<void>((resolve) => {
+            timer = setTimeout(() => {
+                log.warn(`  -- service "${s.name}" did not finish within ${timeoutMs} ms; moving on`)
+                resolve()
+            }, timeoutMs)
+            timer.unref?.()
+        })
+        try {
+            await s.terminate()
+            await Promise.race([done, timeout])
+        } catch (e) {
+            log.error(`  -- service "${s.name}" failed to terminate: ${anyToString(e)}`)
+        } finally {
+            clearTimeout(timer)
+        }
     }
 
     async terminateService(userId: string, serviceName: string) {
@@ -461,10 +455,6 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
 
     isCommandRegistered(command: string) {
         return this.cmd_registry.has(command)
-    }
-
-    get CommandInvoker(): RemoteCmdInvoker | null {
-        return this._remoteInvoker
     }
 
     get RemoteInvoker(): RemoteCmdInvoker | null {

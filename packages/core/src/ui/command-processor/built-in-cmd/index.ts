@@ -25,9 +25,11 @@ export const BuiltInCommandNames: string[] = Object.values(BuiltInSeqCommandsEnu
                                                 .concat(Object.values(BuiltInUiCommandsEnum))
 
 export function toRegister<UICtx extends BaseUIContext>(
-    cmd: BuiltInCommand<UICtx>,
+    cmd: BuiltInCommand<BaseUIContext>,
     dispatcher: CmdDispatcher<UICtx>,
 ): ICmdRegisterEntry<UICtx> {
+    // Built-ins are written against BaseUIContext and work for every UI.
+    const invokable = cmd.invokable.bind(dispatcher as unknown as CmdDispatcher<BaseUIContext>)
     return {
         command: {
             command: cmd.command,
@@ -36,7 +38,7 @@ export function toRegister<UICtx extends BaseUIContext>(
             next: cmd.next,
             prev: cmd.prev
         },
-        invokable: cmd.invokable.bind(dispatcher),
+        invokable: invokable as unknown as ICmdRegisterEntry<UICtx>['invokable'],
         requires: cmd.requires,
     }
 }
