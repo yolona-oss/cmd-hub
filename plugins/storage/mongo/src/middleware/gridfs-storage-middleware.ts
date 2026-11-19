@@ -29,6 +29,8 @@ export const GridFsStorageConfigSchema = z.object({
     /** Local bind for the HTTP upload endpoint. e.g. `127.0.0.1:8081` or
      *  `127.0.0.1:0` to let the kernel pick a port (handy for tests). */
     bindAddress: z.string().min(1),
+    /** Seconds a write grant stays valid for an upload to start. */
+    grantTtlSeconds: z.number().int().positive().default(600),
 })
 
 export type GridFsStorageConfig = z.infer<typeof GridFsStorageConfigSchema>
@@ -50,6 +52,7 @@ export class GridFsStorageMiddleware implements IAppMiddleware, ConfigContributo
     readonly schema = GridFsStorageConfigSchema
 
     private server: Server | null = null
+    private backend: GridFsBackend | null = null
 
     async install(app: AppLike): Promise<void> {
         const cfg = readConfigSlice(app, this)
@@ -61,7 +64,9 @@ export class GridFsStorageMiddleware implements IAppMiddleware, ConfigContributo
         const backend = new GridFsBackend({
             conn: conn.connection,
             hubPublicBaseUrl: cfg.publicBaseUrl,
+            grantTtlMs: cfg.grantTtlSeconds * 1000,
         })
+        this.backend = backend
 
         const router = makeGridFsUploadEndpoint({
             fileBackend: backend,
@@ -96,6 +101,8 @@ export class GridFsStorageMiddleware implements IAppMiddleware, ConfigContributo
         app.revoke(CAP_GridFsUploadBoundAddress)
         app.revoke(CAP_FileMetadataRepo)
         app.revoke(CAP_FileBackend)
+        this.backend?.close()
+        this.backend = null
     }
 
     private resolveBoundAddress(srv: Server, host: string): string {

@@ -9,7 +9,10 @@ import type {
 import { FileMetadataModel } from '../models/file-metadata.model'
 
 const DEFAULT_TTL_SEC = 24 * 60 * 60
-const GRANT_TTL_MS = 60_000
+const DEFAULT_GRANT_TTL_MS = 10 * 60 * 1000
+const SWEEP_INTERVAL_MS = 60_000
+/** A started upload is dropped from memory if it never completes within this window. */
+const STARTED_GRANT_GRACE_MS = 24 * 60 * 60 * 1000
 
 interface PendingGrant {
     readonly id: string
@@ -17,6 +20,7 @@ interface PendingGrant {
     readonly expiresAt: number
     readonly input: WriteGrantInput
     readonly gridFsId: mongoose.Types.ObjectId
+    started: boolean
 }
 
 /**
@@ -34,6 +38,8 @@ export interface GridFsGrantPeek {
 export interface GridFsBackendOptions {
     conn: mongoose.Connection
     hubPublicBaseUrl: string
+    /** How long a grant stays valid for an upload to start. Default 10 minutes. */
+    grantTtlMs?: number
 }
 
 /**
@@ -47,12 +53,15 @@ export class GridFsBackend implements IFileBackend {
     readonly name = 'gridfs'
     private readonly bucket: mongoose.mongo.GridFSBucket
     private readonly grants = new Map<string, PendingGrant>()
+    private readonly sweepTimer: NodeJS.Timeout
 
     constructor(private readonly opts: GridFsBackendOptions) {
         if (!opts.conn.db) {
             throw new Error('GridFsBackend requires an open mongoose connection')
         }
         this.bucket = new mongoose.mongo.GridFSBucket(opts.conn.db)
+        this.sweepTimer = setInterval(() => { this.sweepExpired() }, SWEEP_INTERVAL_MS)
+        this.sweepTimer.unref?.()
     }
 
     peekGrant(grantId: string): GridFsGrantPeek | null {
@@ -66,13 +75,39 @@ export class GridFsBackend implements IFileBackend {
         }
     }
 
+    /** Called by the upload endpoint once bytes start arriving; a started
+     *  upload may finish after the grant's expiry. */
+    markStarted(grantId: string): void {
+        const g = this.grants.get(grantId)
+        if (g) g.started = true
+    }
+
+    /** Drops grants nobody can use any more. Returns how many were removed. */
+    sweepExpired(now = Date.now()): number {
+        let removed = 0
+        for (const [id, g] of this.grants) {
+            const dead = g.started
+                ? g.expiresAt + STARTED_GRANT_GRACE_MS < now
+                : g.expiresAt < now
+            if (dead) {
+                this.grants.delete(id)
+                removed++
+            }
+        }
+        return removed
+    }
+
+    close(): void {
+        clearInterval(this.sweepTimer)
+    }
+
     async issueWriteGrant(input: WriteGrantInput): Promise<WriteGrant> {
         const grantId = randomBytes(16).toString('hex')
         const token = randomBytes(32).toString('hex')
         const gridFsId = new mongoose.Types.ObjectId()
-        const expiresAt = Date.now() + GRANT_TTL_MS
+        const expiresAt = Date.now() + (this.opts.grantTtlMs ?? DEFAULT_GRANT_TTL_MS)
 
-        this.grants.set(grantId, { id: grantId, token, expiresAt, input, gridFsId })
+        this.grants.set(grantId, { id: grantId, token, expiresAt, input, gridFsId, started: false })
 
         const prospective: FileHandle = {
             fileId: gridFsId.toHexString(),
@@ -94,7 +129,7 @@ export class GridFsBackend implements IFileBackend {
     async completeWrite(grantId: string, actualBytes: number): Promise<FileHandle> {
         const grant = this.grants.get(grantId)
         if (!grant) throw new Error(`no such grant: ${grantId}`)
-        if (grant.expiresAt < Date.now()) {
+        if (grant.expiresAt < Date.now() && !grant.started) {
             this.grants.delete(grantId)
             throw new Error(`grant expired: ${grantId}`)
         }

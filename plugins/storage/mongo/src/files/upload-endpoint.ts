@@ -69,6 +69,7 @@ export function makeGridFsUploadEndpoint(deps: GridFsUploadEndpointDeps): Router
             res.status(EXPIRED).json({ error: 'grant expired' })
             return
         }
+        deps.grantSource.markStarted(grantId)
 
         let written = 0
         let exceeded = false
