@@ -154,3 +154,13 @@ describe('BuilderMarkuper — saved-source tags', () => {
         expect(markup.text).not.toContain('Saved defaults')
     })
 })
+
+describe('CBParser required check with defaults', () => {
+    it('a required leaf with a default does not block compilation', () => {
+        const parser = new CBParser({
+            command: 'svc',
+            descriptor: { tree: argBranch({ limit: argLeaf({ required: true, default: '10' }) }) },
+        })
+        expect(parser.isRequiredArgumentsRead()).toBe(true)
+    })
+})

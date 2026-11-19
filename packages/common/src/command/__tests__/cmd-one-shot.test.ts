@@ -94,10 +94,8 @@ describe('CmdOneShot', () => {
             // arg's dot-path key is just its property name.
             const bound = bindArgsForSpec(spec, { verbose: 'yes' }) as HealthArgs
             expect(bound.verbose).toBe('yes')
-            // `target` was not provided; unflatten leaves it undefined. Callers
-            // that want defaults applied at this layer should run a second
-            // pass — bindArgsForSpec doesn't pre-populate defaults.
-            expect(bound.target).toBeUndefined()
+            // `target` was not provided, so its declared default applies.
+            expect(bound.target).toBe('localhost')
         })
 
         it('bindArgsForSpec returns the raw map when argsClass is omitted', () => {
@@ -135,7 +133,22 @@ describe('CmdOneShot', () => {
                 emit: () => {},
             })
             expect(seen.verbose).toBe('yes')
-            expect(seen.target).toBeUndefined()
+            expect(seen.target).toBe('localhost')
         })
+    })
+})
+
+describe('bindArgsForSpec defaults', () => {
+    class LimitArgs {
+        @CmdArg({ type: 'number', default: '10' })
+        limit?: number
+    }
+
+    it('fills a missing leaf from its default', () => {
+        expect(bindArgsForSpec({ argsClass: LimitArgs } as any, {})).toEqual({ limit: 10 })
+    })
+
+    it('keeps a value the user passed', () => {
+        expect(bindArgsForSpec({ argsClass: LimitArgs } as any, { limit: '3' })).toEqual({ limit: 3 })
     })
 })

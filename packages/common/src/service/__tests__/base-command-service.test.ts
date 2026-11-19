@@ -329,3 +329,38 @@ describe('initSession persistent-flag filtering', () => {
         expect((sessionLayer.data.args as any)?.ephemeral).toBeUndefined()
     })
 })
+
+class DefaultsArgs extends GlobalServiceArgs {
+    @CmdArg({ type: 'number', default: '10' })
+    pages?: number
+
+    @CmdArg({ type: 'number', persistent: true, default: '1' })
+    depth?: number
+}
+type DefaultsData = CmdServiceData<DefaultsArgs, GlobalServiceIntercom, {}>
+
+class DefaultsService extends BaseCommandService<DefaultsData> {
+    constructor(userId: string, input: Partial<DefaultsData> = {}) {
+        super(userId, new CmdServiceData(new DefaultsArgs(), new GlobalServiceIntercom()), input, 'defaults-svc')
+    }
+    clone(userId: string, inputData?: Partial<DefaultsData>) { return new DefaultsService(userId, inputData) }
+    protected async runWrapper(): Promise<void> {}
+    protected async terminateWrapper(): Promise<void> {}
+    async receiveMsg(): Promise<void> {}
+}
+
+describe('BaseCommandService — leaf defaults', () => {
+    test('a leaf with no input or saved value uses its default', async () => {
+        newScenario()
+        const svc = new DefaultsService('u1')
+        await svc.Initialize()
+        expect((svc.snapshot as any).args).toMatchObject({ pages: 10, depth: 1 })
+    })
+
+    test('a saved persistent value beats the default', async () => {
+        newScenario({ sessionArgs: { depth: 5 } })
+        const svc = new DefaultsService('u1')
+        await svc.Initialize()
+        expect((svc.snapshot as any).args.depth).toBe(5)
+    })
+})

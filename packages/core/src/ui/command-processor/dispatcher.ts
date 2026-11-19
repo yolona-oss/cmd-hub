@@ -110,7 +110,7 @@ export interface IDashboardRegistry<UICtx extends BaseUIContext = BaseUIContext>
 function countRequiredLeaves(tree: ArgTree): number {
     let n = 0
     for (const { leaf } of walkArgLeaves(tree)) {
-        if (leaf.required) n++
+        if (leaf.required && leaf.default === undefined) n++
     }
     return n
 }

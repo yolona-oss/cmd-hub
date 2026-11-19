@@ -513,7 +513,7 @@ export class CBParser<PChainResGType extends ParserPerformedAction | string = Pa
             const set = v !== undefined && v !== ''
             if (!set) {
                 every = false
-                if (leaf.required) required = false
+                if (leaf.required && leaf.default === undefined) required = false
             }
         }
         this._readFlags = { required, every }

@@ -112,7 +112,7 @@ export function bindArgsForSpec<TArgs>(
     }
     const tree: ArgTree = buildArgTreeFromClass(spec.argsClass)
     const flat = new Map(Object.entries(rawArgs))
-    return unflattenArgs(tree, flat) as TArgs
+    return unflattenArgs(tree, flat, { applyDefaults: true }) as TArgs
 }
 
 export function makeCmdOneShotContext<TArgs>(opts: {

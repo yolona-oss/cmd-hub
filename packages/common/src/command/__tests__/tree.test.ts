@@ -5,6 +5,7 @@ import {
     unflattenArgs,
     argNodeAtPath,
     walkArgLeaves,
+    leafDefaults,
     type ParsedFromArgTree,
     type ArgLeaf,
     type ArgBranch,
@@ -121,5 +122,23 @@ describe('tree primitive', () => {
     test('argLeaf persistent defaults to false', () => {
         expect(argLeaf().persistent).toBe(false)
         expect(argLeaf({ persistent: true }).persistent).toBe(true)
+    })
+})
+
+describe('leaf defaults', () => {
+    const tree = argBranch({
+        limit: argLeaf({ type: 'number', default: '10' }),
+        url: argLeaf(),
+        ai: argBranch({ model: argLeaf({ default: 'small' }) }),
+    })
+
+    it('leafDefaults lists every leaf with a default', () => {
+        expect(leafDefaults(tree)).toEqual(new Map([['limit', '10'], ['ai/model', 'small']]))
+    })
+
+    it('unflattenArgs fills missing leaves only when asked', () => {
+        const flat = new Map([['url', 'x'], ['ai/model', 'big']])
+        expect(unflattenArgs(tree, flat, { applyDefaults: true })).toEqual({ limit: 10, url: 'x', ai: { model: 'big' } })
+        expect(unflattenArgs(tree, flat)).toEqual({ url: 'x', ai: { model: 'big' } })
     })
 })

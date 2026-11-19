@@ -170,11 +170,27 @@ function walk(tree: ArgTree, value: unknown, path: string[], out: Map<string, st
     }
 }
 
+/** Every leaf that declares a `default`, keyed by its path. */
+export function leafDefaults(tree: ArgTree): Map<string, string> {
+    const out = new Map<string, string>()
+    for (const { pathKey, leaf } of walkArgLeaves(tree)) {
+        if (leaf.default !== undefined) out.set(pathKey, leaf.default)
+    }
+    return out
+}
+
+export interface UnflattenOptions {
+    /** Fill leaves missing from `flat` with their declared `default`. */
+    applyDefaults?: boolean
+}
+
 export function unflattenArgs(
     tree: ArgTree,
     flat: ReadonlyMap<string, string>,
+    opts: UnflattenOptions = {},
 ): unknown {
-    const v = rebuild(tree, [], flat)
+    const source = opts.applyDefaults ? new Map([...leafDefaults(tree), ...flat]) : flat
+    const v = rebuild(tree, [], source)
     if (v === undefined && tree.node === 'branch') return {}
     return v
 }

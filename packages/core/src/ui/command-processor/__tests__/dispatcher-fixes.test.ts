@@ -5,6 +5,7 @@ const mockLog = { trace: jest.fn(), debug: jest.fn(), info: jest.fn(), warn: jes
 jest.mock('../../../application/logger', () => ({ __esModule: true, default: mockLog, log: mockLog }))
 jest.mock('../../../config-registry', () => ({ ConfigRegistry: { register: jest.fn() } }))
 
+import { CmdArg } from '@cmd-hub/common'
 import { CmdDispatcher } from '../dispatcher'
 
 class FakeService extends EventEmitter {
@@ -34,5 +35,15 @@ describe('CmdDispatcher fixes', () => {
         d.UserActiveServices('u1').push(new FakeService(false) as any)
         await expect(d.stopAllServices(20)).resolves.toBeUndefined()
         expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('did not finish'))
+    })
+
+    it('a required leaf with a default counts as passed', () => {
+        class Args {
+            @CmdArg({ required: true, default: '10' })
+            limit?: string
+        }
+        const d = new CmdDispatcher()
+        d.register({ command: { command: 'one', description: '', args: Args }, invokable: async () => {} } as any)
+        expect(d.isAllArgsPassed('one', [])).toBe(true)
     })
 })

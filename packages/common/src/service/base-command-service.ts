@@ -28,7 +28,7 @@ import {
     readDecoratorMeta,
 } from "../command"
 import type { ArgTree, ArgBranch } from "../command/tree"
-import { argBranch, walkArgLeaves, flattenArgs, unflattenArgs } from "../command/tree"
+import { argBranch, walkArgLeaves, flattenArgs, unflattenArgs, leafDefaults } from "../command/tree"
 
 /** Keys under `sessionLayer.data` for the two parallel slices the
  *  layered model writes to: per-session args overlay and resumable
@@ -374,7 +374,8 @@ export abstract class BaseCommandService<ServiceDataType extends CmdServiceData<
 
         // Project nested-object inputs through the tree to flat dot-path maps,
         // then filter each by which paths are persistent vs ephemeral.
-        const flatDefaults = flattenArgs(tree, defaultData.args)
+        // Leaf `default`s sit under the service's own defaultData.
+        const flatDefaults = new Map([...leafDefaults(tree), ...flattenArgs(tree, defaultData.args)])
         const flatInput = flattenArgs(tree, inputArgs)
         const flatAccount = noCache
             ? new Map<string, string>()
