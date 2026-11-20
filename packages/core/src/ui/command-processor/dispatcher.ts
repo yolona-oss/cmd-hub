@@ -375,8 +375,9 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
             timer.unref?.()
         })
         try {
-            await s.terminate()
-            await Promise.race([done, timeout])
+            // The timeout also covers terminate() itself: a service whose
+            // terminateWrapper never settles must not block shutdown.
+            await Promise.race([Promise.all([s.terminate(), done]), timeout])
         } catch (e) {
             log.error(`  -- service "${s.name}" failed to terminate: ${anyToString(e)}`)
         } finally {

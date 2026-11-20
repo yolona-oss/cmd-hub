@@ -37,6 +37,14 @@ describe('CmdDispatcher fixes', () => {
         expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('did not finish'))
     })
 
+    it('stopAllServices gives up on a service whose terminate() never settles', async () => {
+        const d = new CmdDispatcher()
+        const svc = new FakeService(false)
+        svc.terminate = jest.fn(() => new Promise<void>(() => { /* never settles */ }))
+        d.UserActiveServices('u1').push(svc as any)
+        await expect(d.stopAllServices(20)).resolves.toBeUndefined()
+    })
+
     it('a required leaf with a default counts as passed', () => {
         class Args {
             @CmdArg({ required: true, default: '10' })
