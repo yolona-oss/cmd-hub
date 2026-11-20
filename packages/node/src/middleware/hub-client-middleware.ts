@@ -1,4 +1,5 @@
 import * as grpc from '@grpc/grpc-js'
+import * as fs from 'fs'
 import { isIP } from 'net'
 import { z } from 'zod'
 import {
@@ -9,8 +10,9 @@ import {
     readConfigSlice,
     log,
     BaseCommandService,
+    requireConfigKeys,
 } from '@cmd-hub/common'
-import { nodeChannelCredentialsFromPaths } from '@cmd-hub/transport'
+import { nodeChannelCredentialsFromPaths, fingerprint256 } from '@cmd-hub/transport'
 import { HubClient, IHubServiceClient } from '../runtime/hub-client'
 import { NodeFileUploader } from '../runtime/file-uploader'
 import { MetricsCollector } from '../manifest/metrics-collector'
@@ -20,6 +22,7 @@ import {
     CAP_NodeHubClient,
     CAP_NodeMetricsCollector,
     CAP_NodeFileUploader,
+    CAP_NodeInvokeCertFingerprint,
 } from '../capabilities'
 
 export const HubConfigSchema = z.object({
@@ -105,7 +108,7 @@ export class HubClientMiddleware implements IAppMiddleware, ConfigContributor {
             listenAddress,
             certFingerprint: cfg.certFingerprint || undefined,
             heartbeatIntervalMs: cfg.heartbeatIntervalMs,
-            credentials: this.resolveCredentials(cfg),
+            credentials: this.resolveCredentials(cfg, app),
             channelOptions: this.resolveChannelOptions(cfg),
             client: this.opts.clientOverride,
         })
@@ -132,17 +135,25 @@ export class HubClientMiddleware implements IAppMiddleware, ConfigContributor {
         await this.client.connect(manifest, this.metrics)
     }
 
-    private resolveCredentials(cfg: HubConfig): grpc.ChannelCredentials | undefined {
+    private resolveCredentials(cfg: HubConfig, app: AppLike): grpc.ChannelCredentials | undefined {
         if (this.opts.clientOverride || this.opts.credentials) return this.opts.credentials
         if (this.opts.insecure) {
             log.warn('HubClient: dialing the hub WITHOUT TLS (insecure: true)')
             return grpc.credentials.createInsecure()
         }
         const { caCertPath, certPath, keyPath } = cfg.tls
-        if (!caCertPath || !certPath || !keyPath) {
-            throw new Error(
-                'HubClientMiddleware: hub.tls.{caCertPath,certPath,keyPath} are required ' +
-                'unless the middleware is created with { insecure: true }',
+        requireConfigKeys('HubClientMiddleware', {
+            'hub.tls.caCertPath': caCertPath,
+            'hub.tls.certPath': certPath,
+            'hub.tls.keyPath': keyPath,
+        }, 'required unless the middleware is created with { insecure: true }')
+        // The hub pins the cert we register with when it dials our invoke
+        // server back; serving a different cert makes every invoke fail.
+        const invokeFp = app.get(CAP_NodeInvokeCertFingerprint)
+        if (invokeFp && invokeFp !== fingerprint256(fs.readFileSync(certPath, 'utf8'))) {
+            log.warn(
+                'HubClient: hub.tls.certPath and invokeServer.tls.certPath are different certificates — ' +
+                'the hub pins the one used to register, so its calls to this node will be refused. Use the same node cert for both.',
             )
         }
         return nodeChannelCredentialsFromPaths({ caCertPath, nodeCertPath: certPath, nodeKeyPath: keyPath })

@@ -13,18 +13,19 @@ type WriteGrantResponse = CmdHubProto.WriteGrant
 
 const ACTIVE: RegisterResponse = { sessionToken: 'sess-1', pollIntervalMs: 10_000, assignedState: 1 }
 const PENDING: RegisterResponse = { sessionToken: '', pollIntervalMs: 10_000, assignedState: 0 }
+const grpcError = (code: grpc.status) => Object.assign(new Error(`code ${code}`), { code }) as grpc.ServiceError
 
 class ScriptedHub implements IHubServiceClient {
     registerCalls = 0
     heartbeatMetadata: grpc.Metadata[] = []
     grantMetadata: grpc.Metadata[] = []
     streams: EventEmitter[] = []
-    constructor(private readonly responses: RegisterResponse[]) {}
+    constructor(private readonly responses: Array<RegisterResponse | grpc.ServiceError>) {}
 
     register(_req: RegisterRequest, _md: grpc.Metadata, cb: (e: grpc.ServiceError | null, r: RegisterResponse) => void) {
         const resp = this.responses[Math.min(this.registerCalls, this.responses.length - 1)]
         this.registerCalls += 1
-        setImmediate(() => cb(null, resp))
+        setImmediate(() => (resp instanceof Error ? cb(resp as grpc.ServiceError, null as never) : cb(null, resp)))
         return {} as grpc.ClientUnaryCall
     }
     heartbeat(md: grpc.Metadata) {
@@ -92,7 +93,7 @@ describe('HubClient', () => {
         const hub = new ScriptedHub([PENDING, PENDING, ACTIVE])
         const c = makeClient(hub)
         const first = await c.connect(manifest, new MetricsCollector())
-        expect(first.assignedState).toBe(0)
+        expect(first?.assignedState).toBe(0)
         expect(hub.heartbeatMetadata).toHaveLength(0)
         await waitFor(() => hub.heartbeatMetadata.length === 1)
         expect(hub.registerCalls).toBe(3)
@@ -112,5 +113,34 @@ describe('HubClient', () => {
     it('requires explicit credentials when no client is injected', () => {
         expect(() => new HubClient({ address: 'hub:1', token: 't', nodeId: 'n', listenAddress: '' }))
             .toThrow(/credentials are required/)
+    })
+
+    it('ignores a late end from a stream that was already replaced', async () => {
+        const hub = new ScriptedHub([ACTIVE])
+        const c = makeClient(hub)
+        await c.connect(manifest, new MetricsCollector())
+        hub.streams[0].emit('error', new Error('boom'))
+        await waitFor(() => hub.heartbeatMetadata.length === 2)
+        hub.streams[0].emit('end')
+        await new Promise((r) => setTimeout(r, 60))
+        expect(hub.registerCalls).toBe(2)
+        expect(hub.heartbeatMetadata).toHaveLength(2)
+        await c.close()
+    })
+
+    it('keeps retrying when the hub is unreachable at startup', async () => {
+        const hub = new ScriptedHub([grpcError(grpc.status.UNAVAILABLE), grpcError(grpc.status.UNAVAILABLE), ACTIVE])
+        const c = makeClient(hub)
+        await expect(c.connect(manifest, new MetricsCollector())).resolves.toBeNull()
+        await waitFor(() => hub.heartbeatMetadata.length === 1)
+        expect(hub.registerCalls).toBe(3)
+        await c.close()
+    })
+
+    it('fails fast when the hub rejects the credentials at startup', async () => {
+        const hub = new ScriptedHub([grpcError(grpc.status.UNAUTHENTICATED)])
+        const c = makeClient(hub)
+        await expect(c.connect(manifest, new MetricsCollector())).rejects.toMatchObject({ code: grpc.status.UNAUTHENTICATED })
+        await c.close()
     })
 })

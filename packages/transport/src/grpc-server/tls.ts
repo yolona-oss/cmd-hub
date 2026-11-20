@@ -64,6 +64,12 @@ export function mTlsFingerprintResolver(): FingerprintResolver {
     }
 }
 
+/** Canonical fingerprint form: lowercase hex without colons or spaces, so
+ *  a value pasted from `openssl x509 -fingerprint -sha256` still matches. */
+export function normalizeFingerprint(raw: string): string {
+    return raw.replace(/[:\s]/g, '').toLowerCase()
+}
+
 /** SHA-256 fingerprint (lowercase hex) of a DER certificate, or null if it
  *  can't be parsed. Same format as `fingerprint256` and the registry. */
 export function fingerprintFromDer(raw: Buffer): string | null {

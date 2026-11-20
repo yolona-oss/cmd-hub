@@ -10,8 +10,9 @@ import {
     log,
     CAP_NodeUiMessageRegistry,
     requireCap,
+    requireConfigKeys,
 } from '@cmd-hub/common'
-import { mTlsFingerprintResolver } from '@cmd-hub/transport'
+import { mTlsFingerprintResolver, normalizeFingerprint, fingerprint256 } from '@cmd-hub/transport'
 import {
     startNodeGrpcServer,
     makeInvokeServerImpl,
@@ -22,13 +23,18 @@ import {
     CAP_NodeExecutor,
     CAP_NodeInvokeServer,
     CAP_NodeInvokeBoundAddress,
+    CAP_NodeInvokeCertFingerprint,
 } from '../capabilities'
 
 export const InvokeServerConfigSchema = z.object({
     bindAddress: z.string().min(1),
     /** SHA-256 fingerprint of the hub cert (printed by `npx cmd-hub hub-cert`).
      *  Only a caller presenting this cert may invoke commands. */
-    hubCertFingerprint: z.string().default(''),
+    hubCertFingerprint: z.string().default('')
+        .transform(normalizeFingerprint)
+        .refine((v) => v === '' || /^[0-9a-f]{64}$/.test(v), {
+            message: 'must be a SHA-256 fingerprint: 64 hex characters (colons allowed)',
+        }),
     tls: z.object({
         caCertPath: z.string().default(''),
         certPath: z.string().default(''),
@@ -88,17 +94,19 @@ export class InvokeServerMiddleware implements IAppMiddleware, ConfigContributor
             credentials = grpc.ServerCredentials.createInsecure()
         } else {
             const { caCertPath, certPath, keyPath } = cfg.tls
-            if (!caCertPath || !certPath || !keyPath || !cfg.hubCertFingerprint) {
-                throw new Error(
-                    'InvokeServerMiddleware: invokeServer.tls.{caCertPath,certPath,keyPath} and invokeServer.hubCertFingerprint ' +
-                    'are required unless the middleware is created with { insecure: true }',
-                )
-            }
+            requireConfigKeys('InvokeServerMiddleware', {
+                'invokeServer.tls.caCertPath': caCertPath,
+                'invokeServer.tls.certPath': certPath,
+                'invokeServer.tls.keyPath': keyPath,
+                'invokeServer.hubCertFingerprint': cfg.hubCertFingerprint,
+            }, 'required unless the middleware is created with { insecure: true }')
+            const certPem = fs.readFileSync(certPath)
             credentials = grpc.ServerCredentials.createSsl(
                 fs.readFileSync(caCertPath),
-                [{ cert_chain: fs.readFileSync(certPath), private_key: fs.readFileSync(keyPath) }],
+                [{ cert_chain: certPem, private_key: fs.readFileSync(keyPath) }],
                 true, // require client cert
             )
+            app.provide(CAP_NodeInvokeCertFingerprint, fingerprint256(certPem.toString('utf8')))
             const peerFingerprint = mTlsFingerprintResolver()
             authorizeCall = (call) => peerFingerprint(call) === cfg.hubCertFingerprint
         }
@@ -125,5 +133,6 @@ export class InvokeServerMiddleware implements IAppMiddleware, ConfigContributor
         }
         app.revoke(CAP_NodeInvokeServer)
         app.revoke(CAP_NodeInvokeBoundAddress)
+        app.revoke(CAP_NodeInvokeCertFingerprint)
     }
 }

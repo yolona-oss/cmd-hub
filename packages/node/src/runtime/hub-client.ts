@@ -131,14 +131,24 @@ export class HubClient {
     }
 
     /** Register, then heartbeat while ACTIVE. Keeps the node connected:
-     *  a dropped heartbeat or a PENDING answer schedules a re-register
-     *  with exponential backoff until `close()`. Throws only if the first
-     *  Register call itself fails. */
-    async connect(manifest: NodeManifest, metrics: MetricsCollector): Promise<RegisterResponse> {
+     *  a dropped heartbeat, a PENDING answer or an unreachable hub schedules
+     *  a re-register with exponential backoff until `close()`. Resolves null
+     *  when the hub was unreachable; throws only when the hub answers with a
+     *  rejection (bad token, cert, manifest), which retrying can't fix. */
+    async connect(manifest: NodeManifest, metrics: MetricsCollector): Promise<RegisterResponse | null> {
         this.manifest = manifest
         this.metrics = metrics
         this.closing = false
-        const resp = await this.register(manifest)
+        let resp: RegisterResponse
+        try {
+            resp = await this.register(manifest)
+        } catch (err) {
+            const code = (err as grpc.ServiceError)?.code
+            if (code !== grpc.status.UNAVAILABLE && code !== grpc.status.DEADLINE_EXCEEDED) throw err
+            log.warn(`HubClient: hub at ${this.opts.address} is unreachable (${(err as Error).message}); retrying`)
+            this.scheduleReconnect()
+            return null
+        }
         this.afterRegister(resp)
         return resp
     }
@@ -185,12 +195,16 @@ export class HubClient {
 
         log.info(`HubClient: heartbeat starting (interval=${intervalMs}ms)`)
         stream.on('data', (_msg: HeartbeatServer) => { /* shutdown signalling tbd */ })
+        // Events from a stream we already replaced (or closed) must not tear
+        // down the current heartbeat or force a needless re-register.
         stream.on('error', (e) => {
+            if (stream !== this.hbStream) return
             log.warn(`HubClient: heartbeat errored: ${(e as Error)?.message ?? e}`)
             this.stopHeartbeat()
             this.scheduleReconnect()
         })
         stream.on('end', () => {
+            if (stream !== this.hbStream) return
             log.info('HubClient: heartbeat ended')
             this.stopHeartbeat()
             this.scheduleReconnect()

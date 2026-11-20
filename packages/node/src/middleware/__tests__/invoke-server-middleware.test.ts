@@ -106,7 +106,30 @@ describe('InvokeServerMiddleware', () => {
     it('refuses to start without TLS config unless insecure', async () => {
         const app = new TestApp({ invokeServer: { bindAddress: '127.0.0.1:0' } }, stubExecutor())
             .use(new InvokeServerMiddleware())
-        await expect(app.Initialize()).rejects.toThrow(/invokeServer\.tls\.\{caCertPath,certPath,keyPath\} and invokeServer\.hubCertFingerprint are required/)
+        await expect(app.Initialize()).rejects.toThrow(
+            'InvokeServerMiddleware: missing invokeServer.tls.caCertPath, invokeServer.tls.certPath, invokeServer.tls.keyPath, invokeServer.hubCertFingerprint',
+        )
+    })
+
+    it('names only the TLS keys that are missing', async () => {
+        const app = new TestApp({
+            invokeServer: { bindAddress: '127.0.0.1:0', tls: { caCertPath: '/x/ca.crt', certPath: '/x/node.crt' } },
+        }, stubExecutor()).use(new InvokeServerMiddleware())
+        await expect(app.Initialize()).rejects.toThrow(
+            'InvokeServerMiddleware: missing invokeServer.tls.keyPath, invokeServer.hubCertFingerprint (',
+        )
+    })
+
+    it('normalises hubCertFingerprint pasted in openssl form', () => {
+        const hex = 'ab'.repeat(32)
+        const openssl = hex.toUpperCase().match(/../g)!.join(':')
+        const parsed = new InvokeServerMiddleware().schema.parse({ bindAddress: 'x:1', hubCertFingerprint: openssl })
+        expect(parsed.hubCertFingerprint).toBe(hex)
+    })
+
+    it('rejects a hubCertFingerprint that is not a SHA-256 fingerprint', () => {
+        expect(() => new InvokeServerMiddleware().schema.parse({ bindAddress: 'x:1', hubCertFingerprint: 'not-a-fingerprint' }))
+            .toThrow(/64 hex/)
     })
 
     describe('with mTLS', () => {

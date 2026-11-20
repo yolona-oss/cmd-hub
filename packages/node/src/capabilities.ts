@@ -25,6 +25,11 @@ export const CAP_NodeInvokeServer = defineCapability<NodeGrpcServerHandle>('node
  *  the hub on Register so it can dial back. */
 export const CAP_NodeInvokeBoundAddress = defineCapability<string>('node.invokeBoundAddress')
 
+/** SHA-256 fingerprint of the cert the InvokeServer serves with (TLS mode
+ *  only). HubClientMiddleware compares it with the cert it registers with:
+ *  the hub pins the registered cert when it dials back. */
+export const CAP_NodeInvokeCertFingerprint = defineCapability<string>('node.invokeCertFingerprint')
+
 /** Live HubClient instance (post-Register, with heartbeat running). */
 export const CAP_NodeHubClient = defineCapability<HubClient>('node.hubClient')
 

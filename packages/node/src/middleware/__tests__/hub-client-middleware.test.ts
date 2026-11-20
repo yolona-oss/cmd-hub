@@ -1,7 +1,7 @@
 import * as grpc from '@grpc/grpc-js'
 import { z } from 'zod'
 import { EventEmitter } from 'events'
-import { Application, Phase } from '@cmd-hub/common'
+import { Application, Phase, log } from '@cmd-hub/common'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -13,6 +13,7 @@ import {
     CAP_NodeInvokeBoundAddress,
     CAP_NodeHubClient,
     CAP_NodeMetricsCollector,
+    CAP_NodeInvokeCertFingerprint,
 } from '../../capabilities'
 
 type RegisterRequest = CmdHubProto.RegisterRequest
@@ -123,7 +124,9 @@ describe('HubClientMiddleware', () => {
         const app = new TestNodeApp({
             hub: { address: 'localhost:1', token: 't', nodeId: 'n-1', nodeName: 'n1', version: '1.0.0' },
         }, manifest, '').use(new HubClientMiddleware())
-        await expect(app.Initialize()).rejects.toThrow(/hub\.tls\.\{caCertPath,certPath,keyPath\} are required/)
+        await expect(app.Initialize()).rejects.toThrow(
+            'HubClientMiddleware: missing hub.tls.caCertPath, hub.tls.certPath, hub.tls.keyPath (',
+        )
     })
 
     it('installs in the Services phase', () => {
@@ -247,5 +250,23 @@ describe('HubClientMiddleware', () => {
             const app = new TestNodeApp(hubCfg(), manifest, '').use(new HubClientMiddleware())
             await expect(app.Initialize()).rejects.toThrow(/hub\.tls\.serverName/)
         })
+
+        it('names only the TLS keys that are missing', async () => {
+            const cfg = hubCfg({ serverName: 'localhost' })
+            cfg.hub.tls.keyPath = ''
+            const app = new TestNodeApp(cfg, manifest, '').use(new HubClientMiddleware())
+            await expect(app.Initialize()).rejects.toThrow('HubClientMiddleware: missing hub.tls.keyPath (')
+        })
+
+        it('warns when the invoke server serves a different cert than the one used to register', async () => {
+            const warn = jest.spyOn(log, 'warn')
+            const other = signNodeCert(ca, 'other')
+            const app = new TestNodeApp(hubCfg({ serverName: 'localhost' }), manifest, '').use(new HubClientMiddleware())
+            app.provide(CAP_NodeInvokeCertFingerprint, other.fingerprint)
+            await app.Initialize()
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('different certificates'))
+            warn.mockRestore()
+            await app.terminate()
+        }, 20_000)
     })
 })
