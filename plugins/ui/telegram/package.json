@@ -13,7 +13,9 @@
     "dependencies": {
         "@cmd-hub/common": "workspace:*",
         "@cmd-hub/core": "workspace:*",
-        "telegraf": "^4.16.3"
+        "chalk": "^5.4.1",
+        "telegraf": "^4.16.3",
+        "zod": "^3.25.76"
     },
     "devDependencies": {
         "@types/jest": "^30.0.0",

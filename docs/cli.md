@@ -70,6 +70,23 @@ Outputs nothing on disk besides the two files; logs the paths it wrote.
 
 **Security**: the CA private key signs every node cert — keep it offline once provisioning is done. The cert is public.
 
+### `hub-cert`
+
+Sign the hub's TLS certificate with the CA. The hub serves node → hub calls with it and presents it when dialing nodes, so it carries both server and client auth.
+
+```
+cmd-hub hub-cert --ca-key <path> --ca-cert <path> --out-dir <dir> --host <host...>
+```
+
+| Flag | Required | Description |
+|---|---|---|
+| `--ca-key` | yes | Path to the CA private key |
+| `--ca-cert` | yes | Path to the CA certificate |
+| `--out-dir` | yes | Directory to write `hub.key` (mode 600) and `hub.crt` |
+| `--host` | yes | One or more DNS names / IPs nodes use to reach the hub; become the cert's subject alternative names (the first is also the CN) |
+
+Prints `{ "fingerprint": "<sha256>" }`. Put that value in every node's `invokeServer.hubCertFingerprint`: nodes accept invoke calls only from this certificate.
+
 ### `node-add <name>`
 
 Provision a new node: signs a leaf cert under the CA, persists a `NodeRecord` row in MongoDB with a bcrypt-hashed token, and writes the node's credentials to disk.

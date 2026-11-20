@@ -7,15 +7,17 @@
         "build:sdk": "pnpm --filter @cmd-hub/core run build",
         "clean": "bash scripts/clean.sh",
         "clean:all": "bash scripts/clean.sh --all",
-        "test": "bash scripts/test.sh",
+        "test": "bash scripts/test.sh && bash scripts/check-deps.sh",
         "test:parallel": "bash scripts/test.sh --parallel",
         "status": "bash scripts/status.sh",
         "doctor": "bash scripts/doctor.sh",
         "focus": "bash scripts/focus.sh",
-        "reset": "bash scripts/reset.sh"
+        "reset": "bash scripts/reset.sh",
+        "check:deps": "bash scripts/check-deps.sh"
     },
     "devDependencies": {
         "@swc/core": "^1.10.18",
-        "@swc/helpers": "^0.5.15"
+        "@swc/helpers": "^0.5.15",
+        "depcheck": "^1.4.7"
     }
 }

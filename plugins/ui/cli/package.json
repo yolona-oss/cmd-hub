@@ -12,9 +12,7 @@
     "description": "CLI (readline) UI implementation for cmd-hub",
     "dependencies": {
         "@cmd-hub/common": "workspace:*",
-        "@cmd-hub/core": "workspace:*",
-        "multi-progress-bars": "^5.0.3",
-        "progress": "^2.0.3"
+        "@cmd-hub/core": "workspace:*"
     },
     "devDependencies": {
         "@types/jest": "^30.0.0",

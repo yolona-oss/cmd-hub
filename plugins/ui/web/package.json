@@ -4,7 +4,7 @@
     "main": "./build/src/index.js",
     "types": "./build/src/index.d.ts",
     "scripts": {
-        "build": "tsc --build --pretty && cp -r src/public build/src/public",
+        "build": "tsc --build --pretty && mkdir -p build/src/public && cp -r src/public/. build/src/public/",
         "clean": "rm -rf build",
         "test": "jest --forceExit --passWithNoTests"
     },

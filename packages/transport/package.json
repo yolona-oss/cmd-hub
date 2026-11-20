@@ -12,6 +12,7 @@
     "license": "ISC",
     "description": "cmd-hub distributed primitives: protobuf, registry, pool, FileService, gRPC, mTLS",
     "dependencies": {
+        "@bufbuild/protobuf": "^2.17.0",
         "@cmd-hub/common": "workspace:*",
         "@grpc/grpc-js": "^1.10.0",
         "bcryptjs": "^3.0.3",

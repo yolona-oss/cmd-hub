@@ -14,6 +14,7 @@ pnpm workspaces. Framework packages under `packages/`, distributed plugins under
 | `packages/core/` | `@cmd-hub/core` | Hub-side: `CmdHubApp`, `CmdDispatcher`, command processor, builder/interpreter, dashboard, built-in commands, `RemoteCmdInvoker`, hub CLI |
 | `packages/transport/` | `@cmd-hub/transport` | gRPC bindings, `ManifestAggregator`, `CommandPool`, `FileService`, `CmdNodeRegistry`, server impl |
 | `packages/node/` | `@cmd-hub/node` | Node-side: `CmdNodeApp`, `HubClientMiddleware`, `InvokeServerMiddleware`, executor |
+| `packages/cli/` | `@cmd-hub/cli` | Operator CLI: CA, hub cert, node provisioning |
 
 ### Plugins (`plugins/`) — distributed with the framework, opt-in per app
 
@@ -26,7 +27,7 @@ pnpm workspaces. Framework packages under `packages/`, distributed plugins under
 
 ## Distributed Architecture
 
-One **cmd-hub** gateway hosts UI plugins and dispatches commands. N **cmd-nodes** execute services. They communicate over gRPC (mTLS in v1).
+One **cmd-hub** gateway hosts UI plugins and dispatches commands. N **cmd-nodes** execute services. They communicate over gRPC with mTLS in both directions by default: nodes present a CA-signed cert + token on Register and get a session token for later calls; the hub dials nodes with its own cert (`npx cmd-hub hub-cert`) and nodes accept only that cert's fingerprint. `{ insecure: true }` on the middlewares is for local dev and tests.
 
 - **Storage**: shared MongoDB + GridFS in v1. v2 pivot: hub-seeded session blob; nodes never see user records (see memory note).
 - **Manifest**: each node publishes a `NodeManifest` at register time. Hub aggregates via `ManifestAggregator` and routes by command name (round-robin per command, per UI eligibility).
@@ -38,7 +39,8 @@ One **cmd-hub** gateway hosts UI plugins and dispatches commands. N **cmd-nodes*
 ```bash
 pnpm install          # Install all workspaces
 pnpm run build        # Build everything (tsc --build per package)
-pnpm run test         # Unit tests across all workspaces
+pnpm run test         # Unit tests across all workspaces + check:deps
+pnpm run check:deps   # fail on imports a package doesn't declare
 ```
 
 Tests live per-package: `cd packages/<name> && pnpm exec jest` (or `cd plugins/ui/<name>` for UI plugins). The first cold run can time out (jest cache + mongodb-memory-server download); rerun before debugging.
@@ -84,6 +86,7 @@ Hub provisioning: `npx cmd-hub <subcommand>`. See `docs/cli.md` and `docs/node-d
 
 ```bash
 npx cmd-hub ca-init                       # generate hub CA
+npx cmd-hub hub-cert --host <host>        # sign the hub's TLS cert
 npx cmd-hub node-add <name>               # provision a node (issues token + fingerprint)
 npx cmd-hub node-list / node-approve / node-remove
 ```
@@ -105,7 +108,7 @@ Per-leaf `persistent: true` opts a leaf into the layered account/session store (
 
 - Test mocks for ESM-only deps live under `packages/common/src/__mocks__/` (e.g. `chalk`).
 - `jest.config.js` in each package wires `moduleNameMapper` for those mocks.
-- ~375 unit tests: common 109, core 153, node 54, transport 27, storage-mongo 23, plugins 9. Counts drift.
+- ~433 unit tests: common 119, core 170, node 63, transport 36, storage-mongo 36, plugins 9. Counts drift.
 
 ## Telegram UI quirks
 

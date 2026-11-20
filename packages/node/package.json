@@ -14,7 +14,6 @@
         "@cmd-hub/common": "workspace:*",
         "@cmd-hub/transport": "workspace:*",
         "@grpc/grpc-js": "^1.10.0",
-        "mongoose": "^8.9.5",
         "zod": "^3.25.76"
     },
     "devDependencies": {
