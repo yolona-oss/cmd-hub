@@ -55,4 +55,25 @@ describe('GrpcServerMiddleware', () => {
 
         await app.terminate()
     }, 60_000)
+
+    it('names the missing TLS keys at startup instead of failing with ENOENT', async () => {
+        const app = new TestApp({
+            configPath: '',
+            baseSchema: z.object({}),
+            inlineConfig: {
+                storage: { url: rs.getUri('grpc-mw-test') },
+                gridfs: { publicBaseUrl: 'http://127.0.0.1:0', bindAddress: '127.0.0.1:0' },
+                grpc: { bindAddress: '127.0.0.1:0', tls: { caCertPath: '/x/ca.crt' } },
+            },
+            name: 'grpc-mw-test-app-tls',
+        })
+            .use(new MongoStorageMiddleware())
+            .use(new GridFsStorageMiddleware())
+            .use(new GrpcServerMiddleware())
+
+        await expect(app.Initialize()).rejects.toThrow(
+            'GrpcServerMiddleware: missing grpc.tls.serverCertPath, grpc.tls.serverKeyPath (',
+        )
+        await app.terminate().catch(() => undefined)
+    }, 60_000)
 })

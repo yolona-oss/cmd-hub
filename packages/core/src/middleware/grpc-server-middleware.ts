@@ -10,6 +10,7 @@ import {
     log,
     CAP_FileBackend,
     CAP_NodeRecordRepo,
+    requireConfigKeys,
 } from '@cmd-hub/common'
 import {
     startHubGrpcServer,
@@ -74,6 +75,14 @@ export class GrpcServerMiddleware implements IAppMiddleware, ConfigContributor {
             app, CAP_NodeRecordRepo,
             'GrpcServerMiddleware needs a storage middleware that provides CAP_NodeRecordRepo before it',
         )
+
+        if (!this.opts.insecure) {
+            requireConfigKeys('GrpcServerMiddleware', {
+                'grpc.tls.caCertPath': cfg.tls.caCertPath,
+                'grpc.tls.serverCertPath': cfg.tls.serverCertPath,
+                'grpc.tls.serverKeyPath': cfg.tls.serverKeyPath,
+            }, 'issue them with npx cmd-hub ca-init / hub-cert, or create the middleware with { insecure: true }')
+        }
 
         const registry = new CmdNodeRegistry({ tokens: new InternalTokenVerifier(), repo: nodeRepo })
         const aggregator = new ManifestAggregator()
