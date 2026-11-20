@@ -82,6 +82,8 @@ export function makeCmdHubServiceImpl(deps: CmdHubServiceDeps): CmdHubServiceSer
     const resolveFingerprint = deps.resolveFingerprint ?? defaultFingerprintResolver
     const sessions = deps.sessions ?? new NodeSessionTable()
     const maxGrantBytes = deps.maxGrantBytes ?? DEFAULT_MAX_GRANT_BYTES
+    /** Session of each node's currently open heartbeat stream. */
+    const liveStreams = new Map<string, NodeSession>()
 
     /** Resolves the caller's session from metadata and checks the peer
      *  fingerprint still matches the one it registered with. */
@@ -172,6 +174,13 @@ export function makeCmdHubServiceImpl(deps: CmdHubServiceDeps): CmdHubServiceSer
                         return
                     }
 
+                    const open = liveStreams.get(req.nodeId)
+                    if (open && sessions.isCurrent(open)) {
+                        log.warn(
+                            `CmdHubService: node "${req.nodeId}" re-registered while its previous connection is still open — ` +
+                            'two processes may be running with the same node identity; they will keep replacing each other',
+                        )
+                    }
                     const session = sessions.issue(req.nodeId, fp)
                     if (req.listenAddress) {
                         deps.onNodeRegistered?.(req.nodeId, req.listenAddress, fp)
@@ -200,10 +209,12 @@ export function makeCmdHubServiceImpl(deps: CmdHubServiceDeps): CmdHubServiceSer
                 return
             }
             const nodeId = session.nodeId
+            liveStreams.set(nodeId, session)
             let disconnected = false
             const disconnect = (why: string) => {
                 if (disconnected) return
                 disconnected = true
+                if (liveStreams.get(nodeId) === session) liveStreams.delete(nodeId)
                 if (sessions.revoke(session)) {
                     log.info(`CmdHubService: heartbeat stream ${why} for node "${nodeId}"`)
                     deps.onNodeDisconnected?.(nodeId)

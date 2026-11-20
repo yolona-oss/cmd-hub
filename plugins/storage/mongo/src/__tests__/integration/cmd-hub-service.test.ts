@@ -1,6 +1,7 @@
 import * as grpc from '@grpc/grpc-js'
 import { MongoMemoryReplSet } from 'mongodb-memory-server'
 import mongoose from 'mongoose'
+import { log } from '@cmd-hub/common'
 import {
     startHubGrpcServer,
     type HubGrpcServerHandle,
@@ -350,5 +351,20 @@ describe('CmdHubService gRPC (loopback, insecure)', () => {
         await sleep(100)
         expect(disconnects).not.toContain(first.nodeId)
         expect(aggregator.getManifest(first.nodeId)?.commands[0].name).toBe('cmd-hb-stale')
+    })
+
+    it('warns loudly when a node re-registers while its heartbeat is still open', async () => {
+        const warn = jest.spyOn(log, 'warn')
+        const first = await registerActive('dup', 'cmd-dup')
+        const stream = client.heartbeat(sessionMeta(first.sessionToken))
+        stream.on('data', () => { /* ignore */ })
+        stream.on('error', () => { /* ignore */ })
+        stream.write({ timestampMs: Date.now(), samples: [] })
+        await sleep(50)
+
+        await callUnary(client.register.bind(client), first.req, metaWithFingerprint(FP))
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('still open'))
+        warn.mockRestore()
+        stream.end()
     })
 })
