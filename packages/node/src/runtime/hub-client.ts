@@ -51,6 +51,8 @@ export interface HubClientOptions {
     certFingerprint?: string
     heartbeatIntervalMs?: number
     credentials?: grpc.ChannelCredentials
+    /** Extra gRPC channel options (e.g. a TLS target-name override). */
+    channelOptions?: grpc.ChannelOptions
     /** First reconnect delay after the heartbeat drops or Register says PENDING. Default 1000. */
     reconnectInitialMs?: number
     /** Upper bound for the doubling reconnect delay. Default 60000. */
@@ -86,7 +88,7 @@ export class HubClient {
             }
             const creds = opts.credentials
             this.client = wrapGeneratedClient(
-                new CmdHubProto.CmdHubServiceClient(opts.address, creds),
+                new CmdHubProto.CmdHubServiceClient(opts.address, creds, opts.channelOptions),
             )
             this.ownsClient = true
         }

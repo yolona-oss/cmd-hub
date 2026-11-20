@@ -132,7 +132,8 @@ If your network blocks `api.telegram.org`, set `proxy.socks` (or `proxy.https`):
     "tls": {
         "caCertPath": ".local/ca.crt",
         "certPath": ".local/nodes/scraper-node-1/node.crt",
-        "keyPath": ".local/nodes/scraper-node-1/node.key"
+        "keyPath": ".local/nodes/scraper-node-1/node.key",
+        "serverName": "hub.example.com"
     }
 },
 "invokeServer": {
@@ -145,6 +146,8 @@ If your network blocks `api.telegram.org`, set `proxy.socks` (or `proxy.https`):
     }
 }
 ```
+
+`hub.tls.serverName` is required when `hub.address` is an IP address: Node's TLS refuses an IP as the server name, so the node verifies the hub cert against this DNS name instead (it must be one of the `--host` names given to `hub-cert`). With a DNS `hub.address` it can be left out. Use the same `node.crt`/`node.key` for `hub.tls` and `invokeServer.tls`: the hub pins the certificate the node registered with when it dials back.
 
 Both node middlewares **require** these TLS settings. For local development without certificates, construct them with `{ insecure: true }` — `new HubClientMiddleware({ insecure: true })`, `new InvokeServerMiddleware({ insecure: true })` — which logs a warning at startup. Apps in the `scrap-hub` repo must add that flag to keep their local dev setup running.
 

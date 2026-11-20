@@ -1,4 +1,5 @@
 import * as grpc from '@grpc/grpc-js'
+import { isIP } from 'net'
 import { z } from 'zod'
 import {
     IAppMiddleware,
@@ -33,6 +34,9 @@ export const HubConfigSchema = z.object({
         caCertPath: z.string().default(''),
         certPath: z.string().default(''),
         keyPath: z.string().default(''),
+        /** DNS name from the hub cert to verify against. Required when
+         *  `address` is an IP: Node's TLS refuses an IP as the ServerName. */
+        serverName: z.string().default(''),
     }).default({}),
 })
 
@@ -102,6 +106,7 @@ export class HubClientMiddleware implements IAppMiddleware, ConfigContributor {
             certFingerprint: cfg.certFingerprint || undefined,
             heartbeatIntervalMs: cfg.heartbeatIntervalMs,
             credentials: this.resolveCredentials(cfg),
+            channelOptions: this.resolveChannelOptions(cfg),
             client: this.opts.clientOverride,
         })
 
@@ -141,6 +146,21 @@ export class HubClientMiddleware implements IAppMiddleware, ConfigContributor {
             )
         }
         return nodeChannelCredentialsFromPaths({ caCertPath, nodeCertPath: certPath, nodeKeyPath: keyPath })
+    }
+
+    /** With TLS, an IP hub address needs a DNS name to verify the hub cert
+     *  against; fail at startup rather than on the first Register. */
+    private resolveChannelOptions(cfg: HubConfig): grpc.ChannelOptions | undefined {
+        if (this.opts.clientOverride || this.opts.credentials || this.opts.insecure) return undefined
+        if (cfg.tls.serverName) return { 'grpc.ssl_target_name_override': cfg.tls.serverName }
+        const host = cfg.address.replace(/^\[|\]?:\d+$/g, '')
+        if (isIP(host) !== 0) {
+            throw new Error(
+                `HubClientMiddleware: hub.address "${cfg.address}" is an IP address; set hub.tls.serverName ` +
+                'to a DNS name from the hub certificate (one of the --host values given to npx cmd-hub hub-cert)',
+            )
+        }
+        return undefined
     }
 
     async uninstall(app: AppLike): Promise<void> {

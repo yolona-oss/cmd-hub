@@ -87,6 +87,8 @@ cmd-hub hub-cert --ca-key <path> --ca-cert <path> --out-dir <dir> --host <host..
 
 Prints `{ "fingerprint": "<sha256>" }`. Put that value in every node's `invokeServer.hubCertFingerprint`: nodes accept invoke calls only from this certificate.
 
+Include at least one DNS name in `--host`. Nodes that reach the hub by IP address set `hub.tls.serverName` to one of those DNS names, because Node's TLS cannot verify a server by IP.
+
 ### `node-add <name>`
 
 Provision a new node: signs a leaf cert under the CA, persists a `NodeRecord` row in MongoDB with a bcrypt-hashed token, and writes the node's credentials to disk.

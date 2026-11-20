@@ -2,7 +2,10 @@ import * as grpc from '@grpc/grpc-js'
 import { z } from 'zod'
 import { EventEmitter } from 'events'
 import { Application, Phase } from '@cmd-hub/common'
-import { CmdHubProto } from '@cmd-hub/transport'
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
+import { CmdHubProto, createCA, signHubCert, signNodeCert } from '@cmd-hub/transport'
 import { HubClientMiddleware } from '../hub-client-middleware'
 import type { IHubServiceClient } from '../../runtime/hub-client'
 import {
@@ -113,7 +116,7 @@ describe('HubClientMiddleware', () => {
             address: 'localhost:1', token: 't', nodeId: 'n', nodeName: 'n', version: '1.0.0',
         })
         expect((parsed as any).certFingerprint).toBe('')
-        expect((parsed as any).tls).toEqual({ caCertPath: '', certPath: '', keyPath: '' })
+        expect((parsed as any).tls).toEqual({ caCertPath: '', certPath: '', keyPath: '', serverName: '' })
     })
 
     it('refuses to connect without TLS config unless insecure', async () => {
@@ -189,5 +192,60 @@ describe('HubClientMiddleware', () => {
         expect(fake.heartbeatCalls).toBe(0)
         expect(app.get(CAP_NodeHubClient)).toBeDefined()
         await app.terminate()
+    })
+
+    describe('over mTLS to a hub at an IP address', () => {
+        const ca = createCA('test-ca')
+        const hub = signHubCert(ca, ['localhost', '127.0.0.1'])
+        const node = signNodeCert(ca, 'node-1')
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmdhub-hubclient-tls-'))
+        fs.writeFileSync(path.join(dir, 'ca.crt'), ca.certPem)
+        fs.writeFileSync(path.join(dir, 'node.crt'), node.certPem)
+        fs.writeFileSync(path.join(dir, 'node.key'), node.keyPem)
+        const tls = {
+            caCertPath: path.join(dir, 'ca.crt'),
+            certPath: path.join(dir, 'node.crt'),
+            keyPath: path.join(dir, 'node.key'),
+        }
+        let server: grpc.Server
+        let address: string
+        let registers = 0
+
+        beforeAll(async () => {
+            server = new grpc.Server()
+            server.addService(CmdHubProto.CmdHubServiceService, {
+                register: (_c, cb) => { registers++; cb(null, { sessionToken: 'tok', pollIntervalMs: 60_000, assignedState: 1 }) },
+                heartbeat: () => { /* keep open */ },
+                createWriteGrant: (_c, cb) => cb({ code: grpc.status.UNIMPLEMENTED } as grpc.ServiceError, null),
+            } as CmdHubProto.CmdHubServiceServer)
+            const creds = grpc.ServerCredentials.createSsl(
+                Buffer.from(ca.certPem),
+                [{ cert_chain: Buffer.from(hub.certPem), private_key: Buffer.from(hub.keyPem) }],
+                true,
+            )
+            const port = await new Promise<number>((resolve, reject) =>
+                server.bindAsync('127.0.0.1:0', creds, (e, p) => (e ? reject(e) : resolve(p))))
+            address = `127.0.0.1:${port}`
+        })
+        afterAll(() => server.forceShutdown())
+
+        const hubCfg = (extraTls: Record<string, string> = {}) => ({
+            hub: {
+                address, token: 't', nodeId: 'n-1', nodeName: 'n1', version: '1.0.0',
+                certFingerprint: node.fingerprint, tls: { ...tls, ...extraTls },
+            },
+        })
+
+        it('registers when hub.tls.serverName names a DNS SAN of the hub cert', async () => {
+            const app = new TestNodeApp(hubCfg({ serverName: 'localhost' }), manifest, '').use(new HubClientMiddleware())
+            await app.Initialize()
+            expect(registers).toBe(1)
+            await app.terminate()
+        }, 20_000)
+
+        it('fails at startup with a named key when the address is an IP and no serverName is set', async () => {
+            const app = new TestNodeApp(hubCfg(), manifest, '').use(new HubClientMiddleware())
+            await expect(app.Initialize()).rejects.toThrow(/hub\.tls\.serverName/)
+        })
     })
 })

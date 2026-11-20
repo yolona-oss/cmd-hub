@@ -108,7 +108,7 @@ Per-leaf `persistent: true` opts a leaf into the layered account/session store (
 
 - Test mocks for ESM-only deps live under `packages/common/src/__mocks__/` (e.g. `chalk`).
 - `jest.config.js` in each package wires `moduleNameMapper` for those mocks.
-- ~433 unit tests: common 119, core 170, node 63, transport 36, storage-mongo 36, plugins 9. Counts drift.
+- ~437 unit tests: common 120, core 171, node 65, transport 36, storage-mongo 36, plugins 9. Counts drift.
 
 ## Telegram UI quirks
 
