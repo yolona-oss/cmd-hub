@@ -79,20 +79,25 @@ export class SessionLogWriter {
 
         const batch = this.buffer
         this.buffer = []
-        this.inFlight = (async () => {
+        const write = (async () => {
             try {
-                await this.repo.append(batch)
+                // Defer the call so a synchronously-throwing repo still
+                // settles this promise after `inFlight` is assigned.
+                await Promise.resolve().then(() => this.repo.append(batch))
             } catch (e) {
                 // Persistence failure is operator-visible but non-fatal —
                 // dropping the batch avoids cascading failures during DB
                 // outages. The in-memory dashboard log still reflects what
                 // the user saw; the on-disk log just has a gap.
                 log.warn(`SessionLogWriter[${this.sessionId}]: append failed (${batch.length} entries): ${(e as Error).message}`)
-            } finally {
-                this.inFlight = null
             }
         })()
-        await this.inFlight
+        this.inFlight = write
+        try {
+            await write
+        } finally {
+            if (this.inFlight === write) this.inFlight = null
+        }
     }
 
     /** Final flush + close. Subsequent `record()` calls drop silently;
