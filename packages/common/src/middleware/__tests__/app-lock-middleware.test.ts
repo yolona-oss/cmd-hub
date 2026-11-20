@@ -2,10 +2,15 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 import { AppLockMiddleware } from '../app-lock-middleware'
-import { Application } from '../../application/application'
+import { Application, type ApplicationOptions } from '../../application/application'
 import { z } from 'zod'
 
 class TestApp extends Application<{ appLock: { lockFile: string } }> {
+    constructor(opts: ApplicationOptions<{ appLock: { lockFile: string } }>) {
+        // Unique id per instance: parallel Jest workers must not race for
+        // the default 'app' lock file.
+        super({ ...opts, name: opts.name ?? `test-${process.pid}-${Math.random().toString(36).slice(2)}` })
+    }
     async run(): Promise<void> {}
 }
 

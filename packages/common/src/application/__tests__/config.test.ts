@@ -1,10 +1,15 @@
-import { Application } from '../application'
+import { Application, type ApplicationOptions } from '../application'
 import { z } from 'zod'
 import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 
 class TestApp extends Application<{ foo: string }> {
+    constructor(opts: ApplicationOptions<{ foo: string }>) {
+        // Unique id per instance: parallel Jest workers must not race for
+        // the default 'app' lock file.
+        super({ ...opts, name: opts.name ?? `test-${process.pid}-${Math.random().toString(36).slice(2)}` })
+    }
     async run(): Promise<void> {}
 }
 

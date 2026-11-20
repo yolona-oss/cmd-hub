@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { Application } from '../application'
+import { Application, type ApplicationOptions } from '../application'
 import { defineCapability } from '../capability'
 import {
     CapabilityValidationError,
@@ -10,6 +10,11 @@ const CAP_FOO = defineCapability<string>('test.foo')
 const CAP_BAR = defineCapability<number>('test.bar')
 
 class TestApp extends Application<Record<string, unknown>> {
+    constructor(opts: ApplicationOptions<Record<string, unknown>>) {
+        // Unique id per instance: parallel Jest workers must not race for
+        // the default 'app' lock file.
+        super({ ...opts, name: opts.name ?? `test-${process.pid}-${Math.random().toString(36).slice(2)}` })
+    }
     public registered: CommandRegistration[] = []
     async run(): Promise<void> {}
     protected _collectRegisteredCommands(): CommandRegistration[] {

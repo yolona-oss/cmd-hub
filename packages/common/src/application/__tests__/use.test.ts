@@ -1,9 +1,14 @@
-import { Application } from '../application'
+import { Application, type ApplicationOptions } from '../application'
 import { IAppMiddleware } from '../middleware-types'
 import { Phase } from '../phase'
 import { z } from 'zod'
 
 class TestApp extends Application<{ k: string }> {
+    constructor(opts: ApplicationOptions<{ k: string }>) {
+        // Unique id per instance: parallel Jest workers must not race for
+        // the default 'app' lock file.
+        super({ ...opts, name: opts.name ?? `test-${process.pid}-${Math.random().toString(36).slice(2)}` })
+    }
     async run(): Promise<void> { /* no-op */ }
 }
 
