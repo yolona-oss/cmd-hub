@@ -108,7 +108,7 @@ The token is **shown once** — Mongo keeps only the bcrypt hash. If you lose it
 
 ### Hub config
 
-`examples/ui-app/config.json` already references `mongodb://127.0.0.1:27017/cmd-hub`. When the active UI is Telegram, the only Telegram-specific edits you need are `botToken`, `botName`, `primaryAdminId`, `adminUserIds`. No node-specific fields go on the hub side; the registry row written by `node-add` is what the hub reads.
+`examples/ui-app/config.json` already references `mongodb://127.0.0.1:27017/cmd-hub`. When the active UI is Telegram, configure `telegram.botToken`, `telegram.botName`, and `access.masterTelegramIds`. No node-specific fields go on the hub side; the registry row written by `node-add` is what the hub reads.
 
 If your network blocks `api.telegram.org`, set `proxy.socks` (or `proxy.https`):
 

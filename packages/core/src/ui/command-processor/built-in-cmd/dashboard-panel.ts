@@ -1,3 +1,4 @@
+import { accountPrincipalKey } from '@cmd-hub/common'
 import { BuiltInUiCommandsEnum } from "../constants"
 import { BuiltInCommand } from "../types/built-in-cmd"
 import { CmdArgumentProxy } from "../arg-proxy"
@@ -19,7 +20,7 @@ export const DashboardCommand: BuiltInCommand = {
     description: "Show, foreground, or close a service dashboard",
     args: DashboardArgs,
     invokable: async function(this: CmdDispatcher<any>, args: CmdArgumentProxy, ctx) {
-        const userId = String(ctx.manager!.userId)
+        const userId = accountPrincipalKey(ctx.manager)
         const serviceName = args.getPos(1)
 
         if (!serviceName) {

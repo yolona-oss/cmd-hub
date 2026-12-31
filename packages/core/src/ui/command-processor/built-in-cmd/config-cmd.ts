@@ -31,18 +31,14 @@ class ConfigArgs {
 }
 
 function maskValue(value: any, sensitive: boolean): string {
-    const str = String(value ?? '')
-    if (sensitive && str.length > 6) {
-        return str.slice(0, 3) + '...' + str.slice(-3)
-    }
-    return str
+    return sensitive ? '[redacted]' : String(value ?? '')
 }
 
 export const ConfigCommand: BuiltInCommand = {
     command: BuiltInUiCommandsEnum.CONFIG,
     description: "View or edit app configuration",
     args: ConfigArgs,
-    invokable: async function(this: CmdDispatcher<any>, args: CmdArgumentProxy, ctx) {
+    invokable: async function(this: CmdDispatcher<any>, args: CmdArgumentProxy, ctx, ui) {
         const moduleName = args.getPos(1) ?? args.get('module')
         const key = args.getPos(2) ?? args.get('key')
         const value = args.getPos(3) ?? args.get('value')
@@ -72,7 +68,7 @@ export const ConfigCommand: BuiltInCommand = {
         }
 
         if (key && value) {
-            if (!ctx.manager?.isAdmin) {
+            if (!await this.canAdminister(ctx, ui.ContextType())) {
                 await ctx.reply(`${UiUnicodeSymbols.error} Admin access required to modify config`)
                 return
             }
@@ -80,7 +76,7 @@ export const ConfigCommand: BuiltInCommand = {
             const userId = String(ctx.manager!.userId)
             await ConfigRegistry.set(moduleName, key, value, mod?.scope === 'user' ? userId : undefined)
             const target = mod?.scope === 'bootstrap' ? 'config.json' : 'MongoDB'
-            await ctx.reply(`${UiUnicodeSymbols.success} Set ${moduleName}.${key} = "${value}" (saved to ${target})`)
+            await ctx.reply(`${UiUnicodeSymbols.success} Updated ${moduleName}.${key} (saved to ${target})`)
 
             // Fan the change out to every node that owns this module so
             // running services pick up the new value without a restart.

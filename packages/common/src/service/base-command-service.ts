@@ -20,7 +20,7 @@ import {
 } from "./service-data"
 
 import type { UiMessage } from "../ui-message/types"
-import type { FileHandle, INodeFileUploader, UploadFileInput } from "../files/types"
+import type { FileHandle, INodeFileUploader, InvocationInputFile, UploadFileInput } from "../files/types"
 import {
     CMD_ARG_META_KEY,
     buildArgTreeFromClass,
@@ -132,6 +132,35 @@ export abstract class BaseCommandService<ServiceDataType extends CmdServiceData<
     extends (EventEmitter as new () => TypedEventEmitter<IBaseCmdService_EvMap>)
     implements IRunnable
 {
+    private invocationStore?: IServiceStore
+
+    setInvocationStore(store: IServiceStore): void {
+        this.invocationStore = store
+    }
+
+    private invocationCheckpoint?: () => Promise<void>
+
+    /** Set by the node executor before the service initializes. */
+    public setInvocationCheckpoint(checkpoint: () => Promise<void>): void {
+        this.invocationCheckpoint = checkpoint
+    }
+
+    /** Resolves after the hub persists the checkpoint for a billed run. */
+    protected async billableCheckpoint(): Promise<void> {
+        await this.invocationCheckpoint?.()
+    }
+
+    private invocationInputFiles: ReadonlyMap<string, InvocationInputFile> = new Map()
+
+    /** Set by the node executor before the service initializes. */
+    public setInvocationInputFiles(files: ReadonlyMap<string, InvocationInputFile>): void {
+        this.invocationInputFiles = files
+    }
+
+    protected getInputFile(path: string): InvocationInputFile | undefined {
+        return this.invocationInputFiles.get(path)
+    }
+
     private static _store: IServiceStore | null = null
     /** Wire once at app bootstrap. Hub sets a MongoServiceStore; node may set its own. */
     public static setStore(store: IServiceStore): void {
@@ -322,7 +351,7 @@ export abstract class BaseCommandService<ServiceDataType extends CmdServiceData<
             }
         }
 
-        const store = BaseCommandService.requireStore()
+        const store = this.invocationStore ?? BaseCommandService.requireStore()
         const desiredSessionId = this.data.sessionId
         const { accountLayer, sessionLayer } = await store.load({
             userId: this.userId,

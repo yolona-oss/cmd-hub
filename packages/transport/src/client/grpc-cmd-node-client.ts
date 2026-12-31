@@ -28,6 +28,7 @@ export class GrpcCmdNodeClient implements ICmdNodeClient {
         const bus = new EventEmitter()
         const queue: InvokeServer[] = []
         let closed = false
+        let interrupted = false
 
         call.on('data', (msg: InvokeServer) => {
             queue.push(msg)
@@ -35,6 +36,7 @@ export class GrpcCmdNodeClient implements ICmdNodeClient {
         })
         call.on('end', () => { closed = true; bus.emit('event') })
         call.on('error', (err) => {
+            interrupted = true
             // gRPC stream errored — surface as a UiMessage{kind:text,
             // severity:error} so the consumer's per-event decoder sees it
             // through the unified channel.
@@ -56,6 +58,7 @@ export class GrpcCmdNodeClient implements ICmdNodeClient {
 
         return {
             sessionId: start.sessionId,
+            interrupted: () => interrupted,
             async send(msg: InvokeClient): Promise<void> {
                 call.write(msg)
             },

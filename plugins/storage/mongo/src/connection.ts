@@ -57,7 +57,10 @@ export class MongooseStorageConnection implements IMongoStorageConnection {
     readonly connection: mongoose.Connection
     private _connected = false
 
-    constructor(private readonly url: string) {
+    constructor(
+        private readonly url: string,
+        private readonly options?: { autoIndex: boolean; autoCreate: boolean },
+    ) {
         this.connection = mongoose.connection
     }
 
@@ -73,7 +76,7 @@ export class MongooseStorageConnection implements IMongoStorageConnection {
                 'your model layer to use mongoose.createConnection() per instance.',
             )
         }
-        await mongoose.connect(this.url)
+        await mongoose.connect(this.url, this.options)
         _activeInstance = this
         this._connected = true
     }

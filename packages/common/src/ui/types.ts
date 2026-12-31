@@ -8,6 +8,11 @@ export interface MessageOptions {
     parseMode?: 'HTML' | 'MarkdownV2'
 }
 
+export interface FileDeliveryContext {
+    command: string
+    read(): AsyncIterable<Buffer>
+}
+
 /**
  * Minimal lock-manager contract (BaseUI.lock/unlock). The concrete LockManager
  * lives in cmd-hub. Kept here so @cmd-hub/common's UI contracts do not depend on
@@ -27,6 +32,7 @@ export interface IUI<CtxType extends BaseUIContext = BaseUIContext, Dispatcher =
     extends IRunnable, IWithInit
 {
     readonly dispatcher: Dispatcher
+    localHelpCommands?(ctx: CtxType): ReadonlyArray<{ command: string; description: string }>
 
     /** Phantom binding for `CtxType` so `IUI<A>` and `IUI<B>` stay structurally
      *  distinct — without a reference to CtxType somewhere in the shape, TS
@@ -41,6 +47,8 @@ export interface IUI<CtxType extends BaseUIContext = BaseUIContext, Dispatcher =
     deleteMessage(user_id: string, message_id: string): Promise<void>
 
     max_message_width(): number
+
+    shouldShowRunPanel?(command: string): boolean
 
     /** Short identity tag returned by the concrete UI (e.g. `"telegram"`,
      *  `"cli"`, `"web"`). No registry enforcement — UIs pick their own tag. */
@@ -63,7 +71,7 @@ export interface IUI<CtxType extends BaseUIContext = BaseUIContext, Dispatcher =
      *  from the published `IFileBackend`). UIs that can't deliver files
      *  (e.g. CLI) may omit this hook; the hub then drops the event with
      *  a debug log. */
-    onFile?(userId: string, handle: FileHandle, bytes: AsyncIterable<Buffer>): Promise<void>
+    onFile?(userId: string, handle: FileHandle, bytes: AsyncIterable<Buffer>, delivery?: FileDeliveryContext): Promise<void>
 
     terminate(): Promise<void>
 }

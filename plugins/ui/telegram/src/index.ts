@@ -1,2 +1,5 @@
 export { TelegramUI } from './telegram-ui'
+export type { TelegramFlowAction, TelegramFlowConfig, TelegramFlowPrompt, TelegramFlowScreen } from './guided-flow'
 export * from './types'
+export * from './stars-payment-provider'
+export { syncTelegramWelcomeBanner, TelegramWelcomeBannerSchema } from './welcome-banner'

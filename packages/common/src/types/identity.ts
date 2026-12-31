@@ -35,3 +35,26 @@ export function isIdentifiable<T extends string | number = string>(
     if (typeof id === 'number') return true
     return false
 }
+export type Role = 'master' | 'operator' | 'user'
+
+export interface TelegramIdentity {
+    kind: 'telegram'
+    externalId: string
+}
+
+export function telegramExternalId(value: unknown): string | null {
+    if (typeof value !== 'string' && typeof value !== 'number') return null
+    const id = String(value)
+    if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return null
+    return id
+}
+
+/** Runtime key for a hub account. Legacy numeric IDs remain storage keys
+ * for v1 user configuration and shared node storage. */
+export function accountPrincipalKey(manager: { id: string }): string {
+    return `account:${manager.id}`
+}
+
+export function managerIdFromPrincipal(key: string): string | undefined {
+    return key.startsWith('account:') ? key.slice('account:'.length) : undefined
+}

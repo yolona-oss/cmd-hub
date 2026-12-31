@@ -16,6 +16,9 @@ export class HandleSequenceCommand<Ctx extends BaseUIContext> extends AbstractCm
             return await super.handle(request)
         }
 
+        const denied = await dispatcher.checkAccess(command, request.uiCtx, request.uiImpl.ContextType())
+        if (denied) return denied
+
         let res
         let err
         const sequenceHandler = dispatcher.SequenceHandler

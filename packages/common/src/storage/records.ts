@@ -1,3 +1,8 @@
+import type { TelegramIdentity } from '../types/identity'
+
+export type AccountStatus = 'active' | 'banned'
+export type AccountLocale = 'en' | 'ru'
+
 /** Plain-data record shapes returned by storage repos. These are wire
  *  contracts: drivers project their internal documents into these
  *  shapes; consumers (hub, node, plugins) read them without touching
@@ -6,22 +11,24 @@
 export interface ManagerRecord {
     readonly id: string
     readonly userId: number
+    readonly createdAt?: number
+    readonly identities: readonly TelegramIdentity[]
+    status: AccountStatus
+    locale: AccountLocale
     name: string
-    isAdmin: boolean
     online: boolean
     accountId: string | null
     useGreeting: boolean
     messageWidth: number | null
-    passwordHash: string | null
 }
 
 export interface ManagerUpdate {
     name?: string
-    isAdmin?: boolean
+    status?: AccountStatus
+    locale?: AccountLocale
     online?: boolean
     useGreeting?: boolean
     messageWidth?: number | null
-    passwordHash?: string | null
 }
 
 export interface AccountRecord {
@@ -44,15 +51,6 @@ export interface AccountSessionRecord {
     readonly initialExpirity: number
     readonly incrementalExpirity: boolean
     readonly data: Record<string, unknown>
-}
-
-export interface InvitationLinkRecord {
-    readonly id: string
-    readonly token: string
-    readonly createdBy: number | string
-    readonly usedBy: number | string | null
-    readonly used: boolean
-    readonly expiresAt: Date | null
 }
 
 export interface CmdAliasRecord {

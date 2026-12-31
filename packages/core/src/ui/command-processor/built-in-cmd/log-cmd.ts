@@ -5,6 +5,7 @@ import { CmdDispatcher } from "../dispatcher"
 import { CmdArg } from "../../../ui/types/command"
 import { UiUnicodeSymbols } from "../../../ui"
 import {
+    accountPrincipalKey,
     CAP_SessionLogRepo,
     renderToText,
     type UiMessage,
@@ -63,7 +64,7 @@ export const LogCommand: BuiltInCommand = {
         const rawFromSeq = args.get('fromSeq')
         const fromSeq = rawFromSeq ? Math.max(0, parseInt(rawFromSeq)) : 0
 
-        const entries = await repo.read(sessionId, { fromSeq, limit })
+        const entries = await repo.read(`${accountPrincipalKey(ctx.manager)}:${sessionId}`, { fromSeq, limit })
         if (entries.length === 0) {
             await ctx.reply(`${UiUnicodeSymbols.info} No log entries for session "${sessionId}"`)
             return

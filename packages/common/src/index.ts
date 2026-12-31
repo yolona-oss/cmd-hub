@@ -16,7 +16,7 @@ export * from './application/capability'
 export * from './application/manifest'
 export * from './application/lock-manager'
 export * from './application/config-keys'
-export { log } from './application/logger'
+export { log, reportUnexpectedError } from './application/logger'
 
 // Middleware
 export * from './middleware/proxy-middleware'

@@ -1,4 +1,4 @@
-# Project 0 — Review Fixes Implementation Plan
+# Security and Reliability Fixes Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,13 +8,13 @@
 
 **Tech Stack:** TypeScript 5.7, pnpm workspaces, `@grpc/grpc-js` 1.14, `node-forge`, mongoose 8 + GridFS, Jest 30 + ts-jest, mongodb-memory-server.
 
-**Spec:** `docs/superpowers/specs/2026-11-19-p0-review-fixes-design.md`
+**Spec:** `docs/superpowers/specs/2026-11-19-security-and-reliability-fixes-design.md`
 
 ## Global Constraints
 
 - Work on the current branch (`main`); the user declined a feature branch. Commit after every task.
 - Every fix lands with a test that fails before the fix and passes after it.
-- Do **not** touch: web UI login/sessions/invite routes (`plugins/ui/web/src/web-ui.ts` auth code), the Telegram auth gate (`plugins/ui/telegram/src/auth-gate.ts`), the invite command and invitation-link storage. Project 1 replaces them.
+- Do **not** touch: web UI login/sessions/invite routes (`plugins/ui/web/src/web-ui.ts` auth code), the Telegram auth gate (`plugins/ui/telegram/src/auth-gate.ts`), the invite command and invitation-link storage. Identity and Access replaces them.
 - Do **not** delete anything exported from a package's public `index.ts` — notably `OPQBuilder` and `Sequalizer` in `@cmd-hub/common` are public API.
 - Packages import each other by npm name (`@cmd-hub/common`, `@cmd-hub/transport`, …); no `paths` aliases.
 - Match surrounding style: 4-space indent, no semicolons, single quotes in most files (keep a file's existing quote style).

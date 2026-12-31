@@ -1,0 +1,9 @@
+{
+    "telegramBotToken": "",
+    "testerTelegramIds": [],
+    "mongoUrl": "mongodb://127.0.0.1:27194/cmdhub_telegram_staging?replicaSet=telegram_stage&directConnection=true",
+    "hubPort": 27214,
+    "uploadPort": 27215,
+    "suite": "telegram-workflows",
+    "customHome": false
+}

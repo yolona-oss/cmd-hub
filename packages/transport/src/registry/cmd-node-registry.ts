@@ -7,6 +7,8 @@ export interface ProvisionInput {
     certFingerprint: string
     createdVia: 'cli' | 'manual'
     autoActivate: boolean
+    operatorManagerId?: string
+    allowedCommands?: readonly string[]
 }
 
 export interface ProvisionOutput {
@@ -36,6 +38,8 @@ export class CmdNodeRegistry {
             nodeId,
             nodeName: input.nodeName,
             state,
+            ...(input.operatorManagerId && { operatorManagerId: input.operatorManagerId }),
+            ...(input.allowedCommands && { allowedCommands: [...new Set(input.allowedCommands)] }),
             certFingerprint: input.certFingerprint,
             tokenHash,
             createdVia: input.createdVia,
@@ -54,11 +58,30 @@ export class CmdNodeRegistry {
         return this.deps.repo.list()
     }
 
+    async restrictCommands(nodeId: string, commands?: readonly string[]): Promise<void> {
+        if (commands?.some(command => !/^[a-zA-Z0-9_-]{1,64}$/.test(command))) {
+            throw new RangeError('Invalid node command allowlist')
+        }
+        if (!await this.deps.repo.setAllowedCommands?.(nodeId, commands && [...new Set(commands)])) {
+            throw new Error('Node command restrictions are unavailable')
+        }
+    }
+
     async approve(nodeId: string): Promise<void> {
         const changed = await this.deps.repo.setState(nodeId, 'ACTIVE', { onlyIfState: 'PENDING' })
         if (changed === 0) {
             throw new Error(`cannot approve node ${nodeId} (not PENDING)`)
         }
+    }
+
+    async reenable(nodeId: string): Promise<void> {
+        const changed = await this.deps.repo.setState(nodeId, 'ACTIVE', { onlyIfState: 'DISABLED' })
+        if (!changed) throw new Error('Node is not disabled')
+    }
+
+    async disable(nodeId: string): Promise<void> {
+        const changed = await this.deps.repo.setState(nodeId, 'DISABLED', { onlyIfState: 'ACTIVE' })
+        if (!changed) throw new Error('Node is not active')
     }
 
     async deregister(nodeId: string): Promise<void> {

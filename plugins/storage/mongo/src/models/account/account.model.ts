@@ -13,7 +13,7 @@ export interface AccountDoc extends Document {
 }
 
 export const AccountSchema: Schema<AccountDoc> = new Schema({
-    owner_id: { type: Schema.Types.ObjectId, ref: DbModelsEnum.Managers, required: true },
+    owner_id: { type: Schema.Types.ObjectId, ref: DbModelsEnum.Managers, required: true, unique: true },
     module_ids: { type: [Schema.Types.ObjectId], ref: DbModelsEnum.AccountModules, default: [] },
 })
 

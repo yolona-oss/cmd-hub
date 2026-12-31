@@ -103,30 +103,7 @@ header button:hover { border-color: var(--accent); color: var(--accent); }
     <div class="auth-card">
         <h2>CmdHub Login</h2>
         <div class="error" id="login-error"></div>
-        <input id="login-name" type="text" placeholder="Username" autocomplete="username">
-        <input id="login-password" type="password" placeholder="Password" autocomplete="current-password">
-        <button onclick="doLogin()">Sign In</button>
-    </div>
-</div>
-
-<div id="invite-screen" class="auth-overlay" style="display:none">
-    <div class="auth-card">
-        <h2>Accept Invitation</h2>
-        <div class="error" id="invite-error"></div>
-        <input id="invite-name" type="text" placeholder="Choose a username" autocomplete="username">
-        <input id="invite-password" type="password" placeholder="Choose a password" autocomplete="new-password">
-        <button onclick="doAcceptInvite()">Create Account</button>
-    </div>
-</div>
-
-<div id="setpw-screen" class="auth-overlay" style="display:none">
-    <div class="auth-card">
-        <h2>Set Your Password</h2>
-        <p style="color:var(--text-muted);font-size:13px;margin-bottom:12px">First login — please set a password for your account.</p>
-        <div class="error" id="setpw-error"></div>
-        <input id="setpw-password" type="password" placeholder="New password" autocomplete="new-password">
-        <input id="setpw-confirm" type="password" placeholder="Confirm password" autocomplete="new-password">
-        <button onclick="doSetPassword()">Set Password</button>
+        <div id="telegram-login"></div>
     </div>
 </div>
 
@@ -148,165 +125,104 @@ header button:hover { border-color: var(--accent); color: var(--accent); }
 
 <script src="/socket.io/socket.io.js"></script>
 <script>
-const state = { socket: null, sessionToken: null, userId: null, commands: [], history: [], historyIdx: -1 };
+const state = { socket: null, commands: [], history: [], historyIdx: -1 };
+let loginAttempt;
+try { localStorage.removeItem('cmdhub_session'); } catch {}
 
-// Check for invitation link
-const inviteMatch = location.pathname.match(/^\/invite\/(.+)$/);
-if (inviteMatch) {
-    state.inviteToken = inviteMatch[1];
-    document.getElementById('login-screen').style.display = 'none';
-    document.getElementById('invite-screen').style.display = 'flex';
-}
-
-// Check saved session
-const saved = localStorage.getItem('cmdhub_session');
-if (saved && !inviteMatch) {
+async function initializeLogin(checkSession = true) {
     try {
-        const s = JSON.parse(saved);
-        state.sessionToken = s.sessionToken;
-        state.userId = s.userId;
-        connectSocket();
-    } catch (_) { localStorage.removeItem('cmdhub_session'); }
-}
-
-async function doLogin() {
-    const name = document.getElementById('login-name').value.trim();
-    const password = document.getElementById('login-password').value;
-    if (!name) return;
-
-    try {
-        const res = await fetch('/api/auth/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name, password: password || undefined }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
-
-        state.sessionToken = data.sessionToken;
-        state.userId = data.userId;
-
-        if (data.requirePasswordChange) {
-            showSetPassword();
-            return;
+        if (checkSession) {
+            const session = await fetch('/api/auth/session');
+            if (session.ok) {
+                connectSocket();
+                return;
+            }
         }
-
-        localStorage.setItem('cmdhub_session', JSON.stringify({ sessionToken: data.sessionToken, userId: data.userId }));
-        connectSocket();
-    } catch (e) {
-        document.getElementById('login-error').textContent = e.message;
+        const res = await fetch('/api/auth/attempt', { method: 'POST' });
+        if (!res.ok) throw new Error('Telegram sign-in is unavailable.');
+        const data = await res.json();
+        loginAttempt = data.attempt;
+        const widget = document.createElement('script');
+        widget.async = true;
+        widget.src = 'https://telegram.org/js/telegram-widget.js?22';
+        widget.dataset.telegramLogin = data.botUsername;
+        widget.dataset.size = 'large';
+        widget.dataset.onauth = 'completeTelegramLogin(user)';
+        widget.onerror = () => showLoginError('Telegram sign-in could not load.');
+        document.getElementById('telegram-login').replaceChildren(widget);
+    } catch (error) {
+        showLoginError(error.message);
     }
 }
 
-async function doSetPassword() {
-    const password = document.getElementById('setpw-password').value;
-    const confirm = document.getElementById('setpw-confirm').value;
-    if (!password) return;
-    if (password !== confirm) {
-        document.getElementById('setpw-error').textContent = 'Passwords do not match';
-        return;
-    }
-    if (password.length < 8) {
-        document.getElementById('setpw-error').textContent = 'Password must be at least 8 characters';
-        return;
-    }
-
-    try {
-        const res = await fetch('/api/auth/set-password', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ sessionToken: state.sessionToken, password }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
-
-        localStorage.setItem('cmdhub_session', JSON.stringify({ sessionToken: state.sessionToken, userId: state.userId }));
-        connectSocket();
-    } catch (e) {
-        document.getElementById('setpw-error').textContent = e.message;
-    }
+function showLoginError(message) {
+    document.getElementById('login-error').textContent = message;
 }
 
-async function doAcceptInvite() {
-    const name = document.getElementById('invite-name').value.trim();
-    const password = document.getElementById('invite-password').value;
-    if (!name || !password) return;
-
+async function completeTelegramLogin(user) {
     try {
-        const res = await fetch('/api/invite/' + state.inviteToken + '/accept', {
+        const res = await fetch('/api/auth/telegram', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name, password }),
+            body: JSON.stringify({ attempt: loginAttempt, user }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
-
-        state.sessionToken = data.sessionToken;
-        state.userId = data.userId;
-        localStorage.setItem('cmdhub_session', JSON.stringify({ sessionToken: data.sessionToken, userId: data.userId }));
-        history.replaceState(null, '', '/');
+        if (!res.ok) throw new Error((await res.json()).error ?? 'Telegram sign-in failed.');
         connectSocket();
-    } catch (e) {
-        document.getElementById('invite-error').textContent = e.message;
+    } catch (error) {
+        showLoginError(error.message);
+        await initializeLogin();
     }
 }
 
 async function doLogout() {
-    if (state.sessionToken) {
-        fetch('/api/auth/logout', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ sessionToken: state.sessionToken }),
-        }).catch(() => {});
+    try {
+        const res = await fetch('/api/auth/logout', { method: 'POST' });
+        if (!res.ok) throw new Error('Sign-out failed.');
+        state.socket?.disconnect();
+        location.reload();
+    } catch (error) {
+        addSystemMessage(error.message);
     }
-    if (state.socket) state.socket.disconnect();
-    localStorage.removeItem('cmdhub_session');
-    location.reload();
 }
 
 function connectSocket() {
-    const socket = io({ auth: { sessionToken: state.sessionToken } });
+    state.socket?.disconnect();
+    const socket = io();
     state.socket = socket;
 
     socket.on('connect_error', (err) => {
-        document.getElementById('login-error').textContent = err.message;
-        localStorage.removeItem('cmdhub_session');
+        showLoginError(err.message);
+        socket.disconnect();
         showLogin();
+        void initializeLogin(false);
     });
 
     socket.on('connected', (data) => {
-        state.userId = data.userId;
         state.commands = data.commands || [];
-        document.getElementById('user-info').textContent = data.name + (data.isAdmin ? ' (admin)' : '');
+        document.getElementById('user-info').textContent = data.name;
         showApp();
     });
 
     socket.on('message', (msg) => addMessage(msg));
     socket.on('message:edit', (msg) => editMessage(msg));
     socket.on('message:delete', (msg) => deleteMessage(msg.id));
-    socket.on('disconnect', () => addSystemMessage('Disconnected from server'));
+    socket.on('disconnect', reason => {
+        if (reason === 'io server disconnect') {
+            location.reload();
+        } else {
+            addSystemMessage('Disconnected from server');
+        }
+    });
     socket.on('builder:data', (data) => builderRender(data));
 }
 
 function showLogin() {
     document.getElementById('login-screen').style.display = 'flex';
-    document.getElementById('invite-screen').style.display = 'none';
-    document.getElementById('setpw-screen').style.display = 'none';
     document.getElementById('app-screen').style.display = 'none';
-}
-
-function showSetPassword() {
-    document.getElementById('login-screen').style.display = 'none';
-    document.getElementById('invite-screen').style.display = 'none';
-    document.getElementById('setpw-screen').style.display = 'flex';
-    document.getElementById('app-screen').style.display = 'none';
-    document.getElementById('setpw-password').focus();
 }
 
 function showApp() {
     document.getElementById('login-screen').style.display = 'none';
-    document.getElementById('invite-screen').style.display = 'none';
-    document.getElementById('setpw-screen').style.display = 'none';
     document.getElementById('app-screen').style.display = 'flex';
     document.getElementById('cmd-input').focus();
 }
@@ -649,8 +565,9 @@ function acGetCommandSuggestions(prefix) {
     const results = [];
     const pfx = prefix.toLowerCase();
     for (const c of state.commands) {
-        if (c.command.toLowerCase().startsWith(pfx)) {
-            results.push({ text: c.command, desc: c.description, tag: 'cmd', insert: c.command + ' ' });
+        if (c.command.toLowerCase().startsWith(pfx) || c.label?.toLowerCase().includes(pfx)) {
+            const desc = [c.section?.label, c.label, c.description].filter(Boolean).join(' · ');
+            results.push({ text: c.command, desc, tag: 'cmd', insert: c.command + ' ' });
         }
     }
     const seen = new Set(results.map(r => r.text));
@@ -987,10 +904,7 @@ cmdInput.addEventListener('keydown', (e) => {
 
 cmdInput.addEventListener('blur', () => { setTimeout(acHide, 150); });
 
-// Enter on login/invite forms
-document.getElementById('login-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
-document.getElementById('invite-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') doAcceptInvite(); });
-document.getElementById('setpw-confirm').addEventListener('keydown', (e) => { if (e.key === 'Enter') doSetPassword(); });
+void initializeLogin();
 </script>
 </body>
 </html>

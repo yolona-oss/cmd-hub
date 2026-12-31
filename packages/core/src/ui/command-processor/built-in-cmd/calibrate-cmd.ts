@@ -1,3 +1,4 @@
+import { accountPrincipalKey } from '@cmd-hub/common'
 import { BuiltInUiCommandsEnum } from "../constants"
 import { BuiltInCommand } from "../types/built-in-cmd"
 import { CmdArgumentProxy } from "../arg-proxy"
@@ -46,6 +47,6 @@ export const CalibrateCommand: BuiltInCommand = {
             data: `${CALIBRATE_CB_PREFIX}${w}`,
         }))
 
-        await uiImpl.sendMessage(String(ctx.manager.userId), text, buttons)
+        await uiImpl.sendMessage(accountPrincipalKey(ctx.manager), text, buttons)
     }
 }

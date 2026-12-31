@@ -27,6 +27,10 @@ const default_mode: InterpreterMode = "incremental"
 export class CBInterpreter extends AbstractCtx<BaseInterpreterComponent> {
     private mode!: InterpreterMode
 
+    get command(): string {
+        return this.parser.Command
+    }
+
     constructor(
         private parser: CBParser,
         mode: InterpreterMode = default_mode

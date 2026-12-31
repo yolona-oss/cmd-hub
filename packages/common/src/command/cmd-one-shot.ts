@@ -1,3 +1,4 @@
+import type { SessionSeed } from './session-seed'
 import type { CapabilityKey, ICapabilityRegistry } from '../application/capability'
 import type { CmdDataClass } from './service-decorator'
 import {
@@ -8,6 +9,7 @@ import {
 import { defineDecoratorMeta, readDecoratorMeta, makeMetaKey } from './metadata'
 import { buildArgTreeFromClass } from './arg-decorator'
 import { unflattenArgs, type ArgTree } from './tree'
+import type { InvocationInputFile } from '../files/types'
 
 const META_KEY = makeMetaKey('CmdOneShot')
 
@@ -17,6 +19,9 @@ export interface CmdOneShotContext<TArgs = Record<string, string>> {
     readonly args: TArgs
     readonly userId: string
     readonly sessionId: string
+    readonly sessionSeed?: SessionSeed
+    readonly inputFiles?: ReadonlyMap<string, InvocationInputFile>
+    readonly billableCheckpoint?: () => Promise<void>
     require<V>(key: CapabilityKey<V>): V
     emit(event: { kind: 'message'; text: string } | { kind: 'error'; text: string }): void
 }
@@ -119,13 +124,19 @@ export function makeCmdOneShotContext<TArgs>(opts: {
     args: TArgs
     userId: string
     sessionId: string
+    sessionSeed?: SessionSeed
     registry: ICapabilityRegistry
+    inputFiles?: ReadonlyMap<string, InvocationInputFile>
+    billableCheckpoint?: () => Promise<void>
     emit: (event: { kind: 'message'; text: string } | { kind: 'error'; text: string }) => void
 }): CmdOneShotContext<TArgs> {
     return {
         args: opts.args,
         userId: opts.userId,
         sessionId: opts.sessionId,
+        ...(opts.sessionSeed && { sessionSeed: opts.sessionSeed }),
+        inputFiles: opts.inputFiles,
+        ...(opts.billableCheckpoint && { billableCheckpoint: opts.billableCheckpoint }),
         require<V>(key: CapabilityKey<V>): V {
             const v = opts.registry.get(key)
             if (v === undefined) {

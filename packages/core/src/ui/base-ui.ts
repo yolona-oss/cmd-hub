@@ -1,9 +1,9 @@
 import { BaseUI as CommonBaseUI } from '@cmd-hub/common'
 import {
     requireCap,
+    managerIdFromPrincipal,
     CAP_ManagerRepo,
     CAP_AccountRepo,
-    CAP_InvitationLinkRepo,
     CAP_CmdAliasRepo,
     CAP_PendingDeleteRepo,
 } from '@cmd-hub/common'
@@ -31,7 +31,6 @@ export abstract class BaseUI<CtxType extends BaseUIContext> extends CommonBaseUI
         this.repos = {
             manager:        requireCap(app, CAP_ManagerRepo),
             account:        requireCap(app, CAP_AccountRepo),
-            invitationLink: requireCap(app, CAP_InvitationLinkRepo),
             cmdAlias:       requireCap(app, CAP_CmdAliasRepo),
             pendingDelete:  requireCap(app, CAP_PendingDeleteRepo),
         }
@@ -59,7 +58,8 @@ export abstract class BaseUI<CtxType extends BaseUIContext> extends CommonBaseUI
      *  auth-gate consumers; returns null when no manager is recorded. */
     protected async resolveManagerByLookup(lookup: string | number): Promise<ManagerRecord | null> {
         const repos = this.requireRepos('resolveManagerByLookup')
-        return repos.manager.findByUserId(lookup)
+        const managerId = managerIdFromPrincipal(String(lookup))
+        return managerId ? repos.manager.findById(managerId) : repos.manager.findByUserId(lookup)
     }
 
     /** Default impl of `IUI.wipeUserMessages`. Walks every message in the
@@ -67,7 +67,7 @@ export abstract class BaseUI<CtxType extends BaseUIContext> extends CommonBaseUI
      *  then drops each history entry. Telegram overrides for chat-scoped delete. */
     async wipeUserMessages(userId: string): Promise<{ deleted: number; failed: number }> {
         const repos = this.requireRepos('wipeUserMessages')
-        const manager = await repos.manager.findByUserId(userId)
+        const manager = await this.resolveManagerByLookup(userId)
         if (!manager) return { deleted: 0, failed: 0 }
         const handle = await repos.manager.handleById(manager.id)
         if (!handle) return { deleted: 0, failed: 0 }

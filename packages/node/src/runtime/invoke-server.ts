@@ -1,3 +1,4 @@
+import { encodeSessionSeed, reportUnexpectedError, type SessionSeed } from '@cmd-hub/common'
 import * as grpc from '@grpc/grpc-js'
 import type { INodeUiMessageRegistry } from '@cmd-hub/common'
 import { CmdHubProto } from '@cmd-hub/transport'
@@ -68,7 +69,7 @@ export interface RunnableService {
  * over its registered services; tests pass an in-memory stub.
  */
 export interface IExecutor {
-    createService(start: InvokeStart): Promise<RunnableService>
+    createService(start: InvokeStart, checkpoint?: () => Promise<void>, writeSession?: (updates: Record<string, unknown>) => Promise<void>): Promise<RunnableService>
     /** Manifest accessor used by the GetManifest RPC. */
     getManifest(): NodeManifest
     /** Optional hook used by the ConfigReload RPC. */
@@ -108,10 +109,35 @@ export function makeInvokeServerImpl(
             let started = false
             let cancelled = false
             let closed = false
+            let checkpoint: Promise<void> | undefined
+            let acknowledgeCheckpoint: (() => void) | undefined
+            let rejectCheckpoint: ((reason: Error) => void) | undefined
+
+            let sessionSequence = 0
+            let sessionQueue = Promise.resolve()
+            let pendingWrite: { id: number; resolve: () => void; reject: (error: Error) => void } | undefined
+            const interruptWrite = () => {
+                pendingWrite?.reject(new Error('Managed session write was interrupted'))
+                pendingWrite = undefined
+            }
+            const writeSession = (updates: Record<string, unknown>): Promise<void> => {
+                sessionQueue = sessionQueue.then(() => {
+                    if (closed || cancelled) throw new Error('Managed session stream is closed')
+                    const bytes = encodeSessionSeed(updates as SessionSeed)
+                    const id = ++sessionSequence
+                    return new Promise<void>((resolve, reject) => {
+                        pendingWrite = { id, resolve, reject }
+                        writer({ seq: 0, sessionWrite: { id, updates: bytes } })
+                    })
+                })
+                return sessionQueue
+            }
 
             const closeStream = () => {
                 if (closed) return
                 closed = true
+                interruptWrite()
+                rejectCheckpoint?.(new Error('Billing checkpoint was interrupted'))
                 try { call.end() } catch { /* ignore */ }
                 if (stopAdapter) { try { stopAdapter() } catch { /* ignore */ } stopAdapter = null }
             }
@@ -126,6 +152,18 @@ export function makeInvokeServerImpl(
                 }
             }
 
+            const requestCheckpoint = (): Promise<void> => {
+                if (closed || cancelled) return Promise.reject(new Error('Billing checkpoint stream is closed'))
+                if (!checkpoint) {
+                    checkpoint = new Promise((resolve, reject) => {
+                        acknowledgeCheckpoint = resolve
+                        rejectCheckpoint = reject
+                    })
+                    writer({ seq: 0, billingCheckpoint: {} })
+                }
+                return checkpoint
+            }
+
             call.on('data', (msg: InvokeClient) => {
                 void (async () => {
                     try {
@@ -137,7 +175,11 @@ export function makeInvokeServerImpl(
                             }
                             started = true
                             try {
-                                svc = await executor.createService(msg.start)
+                                svc = msg.start.managedSession
+                                    ? await executor.createService(msg.start, msg.start.billingCheckpointEnabled ? requestCheckpoint : undefined, writeSession)
+                                    : msg.start.billingCheckpointEnabled
+                                        ? await executor.createService(msg.start, requestCheckpoint)
+                                        : await executor.createService(msg.start)
                             } catch (err) {
                                 // Distinguish authoritative arg-validation
                                 // failure from a generic createService crash:
@@ -146,7 +188,7 @@ export function makeInvokeServerImpl(
                                 if (err instanceof ValidationFailedError) {
                                     writer(validationFailedEnvelope(0, err))
                                 } else {
-                                    writer(rpcErrorEnvelope(0, `service initialization failed: ${(err as Error).message}`))
+                                    writer(rpcErrorEnvelope(0, `Service initialization failed. Reference ${reportUnexpectedError('Node service initialization', err)}.`))
                                 }
                                 closeStream()
                                 return
@@ -163,30 +205,42 @@ export function makeInvokeServerImpl(
                             stopAdapter = adaptService(svc, writer, nodeUiMessageRegistry)
                             if (typeof svc.Initialize === 'function') {
                                 try { await svc.Initialize() } catch (err) {
-                                    writer(rpcErrorEnvelope(0, `service initialization failed: ${(err as Error).message}`))
+                                    writer(rpcErrorEnvelope(0, `Service initialization failed. Reference ${reportUnexpectedError('Node service initialization', err)}.`))
                                     closeStream()
                                     return
                                 }
                             }
                             // Fire and forget run() — its events flow through the adapter.
-                            svc.run().catch((err) => {
-                                writer(rpcErrorEnvelope(0, `service run failed: ${(err as Error).message}`))
+                            svc.run().catch(err => {
+                                writer(rpcErrorEnvelope(0, `Service run failed. Reference ${reportUnexpectedError('Node service execution', err)}.`))
                                 closeStream()
                             })
                             return
                         }
+                        if (msg.billingCheckpointAck !== undefined && acknowledgeCheckpoint) {
+                            acknowledgeCheckpoint()
+                            return
+                        }
+                        if (msg.sessionWriteAck && pendingWrite?.id === msg.sessionWriteAck.id) {
+                            const write = pendingWrite
+                            pendingWrite = undefined
+                            write.resolve()
+                            return
+                        }
+                        if (msg.cancel !== undefined) {
+                            cancelled = true
+                            interruptWrite()
+                            rejectCheckpoint?.(new Error('Billing checkpoint was cancelled'))
+                            if (!svc && started) return
+                        }
                         if (!svc) {
-                            if (started && msg.cancel !== undefined) {
-                                cancelled = true
-                                return
-                            }
                             writer(rpcErrorEnvelope(0, 'received InvokeClient message before InvokeStart'))
                             closeStream()
                             return
                         }
                         await dispatchIntercom(svc, msg)
                     } catch (err) {
-                        writer(rpcErrorEnvelope(0, `invoke handler error: ${(err as Error).message}`))
+                        writer(rpcErrorEnvelope(0, `Invocation failed. Reference ${reportUnexpectedError('Node invocation handling', err)}.`))
                         closeStream()
                     }
                 })()
@@ -195,7 +249,9 @@ export function makeInvokeServerImpl(
             call.on('end', () => {
                 // Client half-closed. Terminate the service if still running.
                 void (async () => {
-                    if (!svc) cancelled = true
+                    cancelled = true
+                    interruptWrite()
+                    rejectCheckpoint?.(new Error('Billing checkpoint was interrupted'))
                     if (svc && typeof svc.terminate === 'function') {
                         try { await svc.terminate() } catch { /* ignore */ }
                     }
@@ -205,7 +261,9 @@ export function makeInvokeServerImpl(
 
             call.on('error', () => {
                 void (async () => {
-                    if (!svc) cancelled = true
+                    cancelled = true
+                    interruptWrite()
+                    rejectCheckpoint?.(new Error('Billing checkpoint was interrupted'))
                     if (svc && typeof svc.terminate === 'function') {
                         try { await svc.terminate() } catch { /* ignore */ }
                     }
@@ -267,7 +325,8 @@ export interface NodeGrpcServerHandle {
 export async function startNodeGrpcServer(
     opts: NodeGrpcServerOptions,
 ): Promise<NodeGrpcServerHandle> {
-    const server = new grpc.Server()
+    // The application also checks the aggregate attachment byte limit.
+    const server = new grpc.Server({ 'grpc.max_receive_message_length': 24 * 1024 * 1024 })
     server.addService(CmdHubProto.CmdNodeServiceService, opts.impl)
 
     const port = await new Promise<number>((resolve, reject) => {

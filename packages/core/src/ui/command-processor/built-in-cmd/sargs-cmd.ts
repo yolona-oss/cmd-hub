@@ -118,7 +118,7 @@ export const SArgsCommand: BuiltInCommand = {
             }
         }
 
-        const owner = await repos.manager.findByUserId(ctx.manager!.userId)
+        const owner = await repos.manager.findById(ctx.manager.id)
         if (!owner) {
             await ctx.reply(`${UiUnicodeSymbols.error} Manager not found`)
             return

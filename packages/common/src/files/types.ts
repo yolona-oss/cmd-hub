@@ -69,7 +69,29 @@ export interface IFileBackend {
     read(handle: FileHandle): AsyncIterable<Buffer>
     stat(handle: FileHandle): Promise<FileHandle>
     delete(handle: FileHandle): Promise<void>
+    /** Store a temporary input received by a UI on the hub. */
+    writeInput?(input: InputFileWrite, bytes: AsyncIterable<Buffer>): Promise<FileHandle>
+    /** Keep a temporary input readable while an invocation is using it. */
+    holdInput?(handle: FileHandle): () => void
 }
+
+export interface InputFileWrite {
+    name: string
+    mime: string
+    maxBytes: number
+    ttlSeconds: number
+}
+
+/** An attachment supplied on an authenticated invocation, scoped to one run. */
+export interface InvocationInputFile {
+    readonly name: string
+    readonly mime: string
+    readonly data: Uint8Array
+}
+
+export const INVOCATION_INPUT_FILES_CAP = 'node.invocationInputFiles.v1'
+export const MAX_INVOCATION_INPUT_BYTES = 20 * 1024 * 1024
+export const MAX_INVOCATION_INPUT_FILES = 32
 
 /**
  * File metadata record as the hub sees it. The backend is responsible for

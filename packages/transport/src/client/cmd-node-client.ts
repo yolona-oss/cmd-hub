@@ -6,6 +6,8 @@ export interface InvocationHandle {
     send(msg: InvokeClient): Promise<void>
     /** Async iterator of InvokeServer events produced by the node. */
     events(): AsyncIterable<InvokeServer>
+    /** True when the stream ended with a transport failure. */
+    interrupted?(): boolean
     /** Explicit cancel — equivalent to send({ cancel: { reason } }) + close. */
     cancel(reason: string): Promise<void>
 }

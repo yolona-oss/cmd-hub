@@ -1,8 +1,10 @@
 import mongoose from 'mongoose'
 import { randomBytes } from 'crypto'
+import { pipeline } from 'node:stream/promises'
 import type {
     FileHandle,
     IFileBackend,
+    InputFileWrite,
     WriteGrant,
     WriteGrantInput,
 } from '@cmd-hub/common'
@@ -54,13 +56,28 @@ export class GridFsBackend implements IFileBackend {
     private readonly bucket: mongoose.mongo.GridFSBucket
     private readonly grants = new Map<string, PendingGrant>()
     private readonly sweepTimer: NodeJS.Timeout
+    private sweepingInputs = false
+    private readonly activeInputs = new Map<string, number>()
+
+    holdInput(handle: FileHandle): () => void {
+        const key = handle.fileId
+        this.activeInputs.set(key, (this.activeInputs.get(key) ?? 0) + 1)
+        return () => {
+            const count = this.activeInputs.get(key) ?? 0
+            if (count <= 1) this.activeInputs.delete(key)
+            else this.activeInputs.set(key, count - 1)
+        }
+    }
 
     constructor(private readonly opts: GridFsBackendOptions) {
         if (!opts.conn.db) {
             throw new Error('GridFsBackend requires an open mongoose connection')
         }
         this.bucket = new mongoose.mongo.GridFSBucket(opts.conn.db)
-        this.sweepTimer = setInterval(() => { this.sweepExpired() }, SWEEP_INTERVAL_MS)
+        this.sweepTimer = setInterval(() => {
+            this.sweepExpired()
+            void this.sweepExpiredInputs().catch(() => undefined)
+        }, SWEEP_INTERVAL_MS)
         this.sweepTimer.unref?.()
     }
 
@@ -168,9 +185,60 @@ export class GridFsBackend implements IFileBackend {
         }
     }
 
+    async writeInput(input: InputFileWrite, bytes: AsyncIterable<Buffer>): Promise<FileHandle> {
+        if (!Number.isSafeInteger(input.maxBytes) || input.maxBytes <= 0
+            || !Number.isSafeInteger(input.ttlSeconds) || input.ttlSeconds <= 0) {
+            throw new Error('Invalid input file limits')
+        }
+        const id = new mongoose.Types.ObjectId()
+        const stream = this.bucket.openUploadStreamWithId(id, input.name)
+        let size = 0
+        async function* bounded() {
+            for await (const chunk of bytes) {
+                size += chunk.length
+                if (size > input.maxBytes) throw new Error('Input file exceeds the byte limit')
+                yield chunk
+            }
+        }
+        try {
+            await pipeline(bounded(), stream)
+            const inputExpiresAt = new Date(Date.now() + input.ttlSeconds * 1000)
+            await FileMetadataModel.create({
+                gridFsId: id, permanent: false, inputExpiresAt,
+                name: input.name, mime: input.mime, size,
+            })
+            return { fileId: id.toHexString(), backend: this.name, name: input.name, mime: input.mime, size, permanent: false }
+        } catch (error) {
+            await this.bucket.delete(id).catch(() => undefined)
+            throw error
+        }
+    }
+
+    async sweepExpiredInputs(now = new Date()): Promise<void> {
+        if (this.sweepingInputs) return
+        this.sweepingInputs = true
+        try {
+            const docs = await FileMetadataModel.find({ inputExpiresAt: { $lte: now } }).limit(100).lean()
+            for (const doc of docs) {
+                if (this.activeInputs.has(doc.gridFsId.toHexString())) continue
+                // Retry a failed blob deletion on the next sweep. A missing
+                // blob has already been cleaned up by another process.
+                const blob = await this.bucket.find({ _id: doc.gridFsId }).next()
+                if (this.activeInputs.has(doc.gridFsId.toHexString())) continue
+                if (blob) await this.bucket.delete(doc.gridFsId)
+                await FileMetadataModel.deleteOne({ _id: doc._id })
+            }
+        } finally {
+            this.sweepingInputs = false
+        }
+    }
+
     async stat(handle: FileHandle): Promise<FileHandle> {
         const meta = await FileMetadataModel.findOne({
             gridFsId: new mongoose.Types.ObjectId(handle.fileId),
+            ...(this.activeInputs.has(handle.fileId) ? {} : {
+                $or: [{ inputExpiresAt: { $exists: false } }, { inputExpiresAt: { $gt: new Date() } }],
+            }),
         }).lean()
         if (!meta) throw new Error(`unknown file: ${handle.fileId}`)
         return {
@@ -185,7 +253,12 @@ export class GridFsBackend implements IFileBackend {
 
     async delete(handle: FileHandle): Promise<void> {
         const id = new mongoose.Types.ObjectId(handle.fileId)
-        await this.bucket.delete(id).catch(() => undefined)
+        const input = await FileMetadataModel.exists({ gridFsId: id, inputExpiresAt: { $exists: true } })
+        if (input) {
+            if (await this.bucket.find({ _id: id }).next()) await this.bucket.delete(id)
+        } else {
+            await this.bucket.delete(id).catch(() => undefined)
+        }
         await FileMetadataModel.deleteOne({ gridFsId: id })
     }
 }

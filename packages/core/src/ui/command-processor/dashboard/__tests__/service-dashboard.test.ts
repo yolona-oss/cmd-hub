@@ -1,6 +1,43 @@
 import { ServiceDashboard } from '../service-dashboard'
 
 describe('ServiceDashboard event-sink API', () => {
+    it('can keep a run panel hidden until explicitly opened', async () => {
+        const ui = {
+            sendMessage: jest.fn().mockResolvedValue('42'),
+            editMessage: jest.fn(), max_message_width: () => 60, ContextType: () => 'telegram',
+        } as any
+        const dashboard = new ServiceDashboard(ui, 'owner', 'session', { autoShow: false })
+        await dashboard.attach()
+        expect(dashboard.isAttached).toBe(true)
+        expect(ui.sendMessage).not.toHaveBeenCalled()
+        await dashboard.reattach()
+        expect(dashboard.ownsActiveMessage('42')).toBe(true)
+        await dashboard.detach()
+    })
+    it('shows compact status and confirms Stop for the selected run', async () => {
+        const ui = {
+            editMessage: jest.fn().mockResolvedValue(undefined),
+            sendMessage: jest.fn().mockResolvedValue('42'),
+            max_message_width: () => 60,
+            ContextType: () => 'telegram',
+        } as any
+        const sendIntercom = jest.fn().mockResolvedValue(undefined)
+        const dashboard = new ServiceDashboard(ui, 'owner', 'internal-session-id', {
+            title: '/report', locale: 'ru', sendIntercom,
+        })
+        await dashboard.attach()
+        expect(ui.sendMessage.mock.calls[0][1]).toContain('/report')
+        expect(ui.sendMessage.mock.calls[0][1]).not.toContain('internal-session-id')
+        expect(dashboard.ownsActiveMessage('42')).toBe(true)
+        await dashboard.handleCallback('stop')
+        expect(sendIntercom).not.toHaveBeenCalled()
+        await dashboard.handleCallback('confirm_stop')
+        expect(sendIntercom).toHaveBeenCalledWith('stop', [])
+        expect(ui.editMessage.mock.calls.at(-1)?.[2]).toContain('Останавливается')
+        await dashboard.detach()
+        expect(dashboard.ownsActiveMessage('42')).toBe(false)
+    })
+
     it('accepts a uiMessage event and calls ui.editMessage', async () => {
         const ui = {
             editMessage: jest.fn(),

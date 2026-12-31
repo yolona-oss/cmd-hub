@@ -1,3 +1,4 @@
+import { accountPrincipalKey } from '@cmd-hub/common'
 import {
     CmdArg,
     CAP_ManagerRepo,
@@ -101,7 +102,7 @@ export class ManagerControlPlugin<Ctx extends BaseUIContext = BaseUIContext>
             {
                 command: { command: 'wipe_chat', description: 'Delete every message of yours the bot recorded' },
                 invokable: async function (this: CmdDispatcher<Ctx>, _args: CmdArgumentProxy, ctx, uiImpl) {
-                    const userId = String(ctx.manager!.userId)
+                    const userId = accountPrincipalKey(ctx.manager)
                     const result = uiImpl.wipeUserMessages
                         ? await uiImpl.wipeUserMessages(userId)
                         : { deleted: 0, failed: 0 }

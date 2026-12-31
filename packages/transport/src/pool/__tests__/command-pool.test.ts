@@ -60,6 +60,13 @@ describe('CommandPool', () => {
         expect(p.pick('s', { nodeId: 'Z' })).toBeNull()
     })
 
+    it('applies UI eligibility to a specified provider', () => {
+        const p = new CommandPool()
+        p.join('A', cmd('s', 'cid', '1.0.0'), new Set(['telegram']))
+        expect(p.pick('s', { nodeId: 'A', uiName: 'web' })).toBeNull()
+        expect(p.pick('s', { nodeId: 'A', uiName: 'telegram' })?.nodeId).toBe('A')
+    })
+
     it('removeNode cleans a node out of every pool and deletes emptied pools', () => {
         const p = new CommandPool()
         p.join('A', cmd('s', 'cid', '1.0.0'))

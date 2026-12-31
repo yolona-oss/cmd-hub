@@ -88,6 +88,9 @@ export class HubClientMiddleware implements IAppMiddleware, ConfigContributor {
     constructor(private readonly opts: HubClientMiddlewareOptions = {}) {}
 
     async install(app: AppLike): Promise<void> {
+        if (app.has(CAP_NodeHubClient)) {
+            throw new Error('A cmd-node can connect to only one hub')
+        }
         const cfg = readConfigSlice(app, this)
         const listenAddress = app.get(CAP_NodeInvokeBoundAddress) ?? ''
         const manifest = app.get(CAP_NodeManifest)

@@ -8,6 +8,7 @@
 import type { StorageDriverModule, StorageBootstrap, StorageDriverConfig } from '@cmd-hub/common'
 import { MongooseStorageConnection } from './connection'
 import { MongoNodeRecordRepo } from './repos/node-record.repo'
+import { MongoManagerRepo } from './repos/manager.repo'
 import { NodeRecordModel } from './models/node-record.model'
 
 async function bootstrap(config: StorageDriverConfig): Promise<StorageBootstrap> {
@@ -21,6 +22,7 @@ async function bootstrap(config: StorageDriverConfig): Promise<StorageBootstrap>
     return {
         connection,
         nodeRecord: new MongoNodeRecordRepo(),
+        manager: new MongoManagerRepo(),
     }
 }
 

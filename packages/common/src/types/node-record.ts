@@ -13,6 +13,8 @@ export interface NodeRecord {
     readonly nodeId: string
     readonly nodeName: string
     state: NodeState
+    readonly operatorManagerId?: string
+    readonly allowedCommands?: readonly string[]
     readonly certFingerprint: string
     readonly tokenHash: string
     readonly createdVia: 'cli' | 'manual'

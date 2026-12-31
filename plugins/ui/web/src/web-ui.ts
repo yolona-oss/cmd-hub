@@ -2,6 +2,8 @@ import express from 'express'
 import http from 'http'
 import path from 'path'
 import { Server as SocketIOServer, Socket } from 'socket.io'
+import { z } from 'zod'
+import { verifyTelegramLogin } from './telegram-login'
 
 import { WebContext } from './types/context'
 import { IWebUIPlugin } from './types/plugin'
@@ -9,7 +11,7 @@ import { BaseUI } from '@cmd-hub/core'
 import { CmdDispatcher } from '@cmd-hub/core'
 import { IMarkupOption } from '@cmd-hub/core'
 import { CBDescriptorCompiler } from '@cmd-hub/core'
-import { CmdHubApp } from '@cmd-hub/core'
+import { CAP_YooKassaNotifications, CmdHubApp, type YooKassaNotifications } from '@cmd-hub/core'
 import {
     LockManager,
     log,
@@ -22,6 +24,8 @@ import {
     type ManagerRecord,
     type AppLike,
     type UiUiMessageKindPlugin,
+    readConfigSlice,
+    accountPrincipalKey,
 } from '@cmd-hub/common'
 
 /** Serialized leaf descriptor shipped to the browser. Keys are the
@@ -67,76 +71,21 @@ const WebTextKind: UiUiMessageKindPlugin<{ text: string }, string> = {
     },
 }
 
-// --- Password hashing ---
+const SESSION_COOKIE = '__Host-cmdhub-session'
+const LOGIN_COOKIE = '__Host-cmdhub-login'
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000
+const LOGIN_TTL_MS = 5 * 60 * 1000
+const cookieOptions = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' } as const
 
-function hashPassword(password: string): string {
-    const salt = crypto.randomBytes(16).toString('hex')
-    const hash = crypto.scryptSync(password, salt, 64).toString('hex')
-    return `${salt}:${hash}`
+function readCookie(header: string | undefined, name: string): string | undefined {
+    const value = header?.split(';').map(part => part.trim())
+        .find(part => part.startsWith(name + '='))?.slice(name.length + 1)
+    return value && /^[a-f0-9]{64}$/.test(value) ? value : undefined
 }
-
-function verifyPassword(password: string, stored: string): boolean {
-    const [salt, hash] = stored.split(':')
-    if (!salt || !hash) return false
-    const derived = crypto.scryptSync(password, salt, 64).toString('hex')
-    return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(derived, 'hex'))
-}
-
-// --- Session tokens with TTL and scope ---
-
-interface SessionEntry {
-    userId: string
-    createdAt: number
-    scope: 'full' | 'set-password'  // limited scope for first-login
-}
-
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000 // 24 hours
-const sessions = new Map<string, SessionEntry>()
-
-function createSession(userId: number | string, scope: 'full' | 'set-password' = 'full'): string {
-    const token = crypto.randomUUID()
-    sessions.set(token, { userId: String(userId), createdAt: Date.now(), scope })
-    return token
-}
-
-function getSession(token: string): SessionEntry | undefined {
-    const entry = sessions.get(token)
-    if (!entry) return undefined
-    if (Date.now() - entry.createdAt > SESSION_TTL_MS) {
-        sessions.delete(token)
-        return undefined
-    }
-    return entry
-}
-
-function getSessionUserId(token: string, requiredScope: 'full' | 'set-password' = 'full'): string | undefined {
-    const entry = getSession(token)
-    if (!entry) return undefined
-    if (requiredScope === 'full' && entry.scope !== 'full') return undefined
-    return entry.userId
-}
-
-function revokeSession(token: string): void {
-    sessions.delete(token)
-}
-
-function upgradeSessionScope(token: string): void {
-    const entry = sessions.get(token)
-    if (entry) entry.scope = 'full'
-}
-
-// Cleanup expired sessions every 10 minutes
-setInterval(() => {
-    const now = Date.now()
-    for (const [token, entry] of sessions) {
-        if (now - entry.createdAt > SESSION_TTL_MS) sessions.delete(token)
-    }
-}, 10 * 60 * 1000)
-
-// --- WebUI ---
 
 interface AuthenticatedSocket extends Socket {
     manager?: ManagerRecord
+    sessionToken?: string
 }
 
 export class WebUI extends BaseUI<WebContext> {
@@ -148,6 +97,23 @@ export class WebUI extends BaseUI<WebContext> {
     private sockets = new Map<string, AuthenticatedSocket>()
     private userSockets = new Map<string, Set<string>>()
 
+    readonly namespace = 'web'
+    readonly schema = z.object({
+        origin: z.string().url().refine(value => {
+            const url = new URL(value)
+            return url.protocol === 'https:' && url.origin === value
+        }, 'Origin must be an HTTPS origin without a trailing slash'),
+        botUsername: z.string().regex(/^[A-Za-z0-9_]+$/),
+        botToken: z.string().min(1).optional(),
+    })
+
+    private yookassaNotifications?: YooKassaNotifications
+    private loginConfig?: { origin: string; botUsername: string; botToken: string }
+    private readonly sessions = new Map<string, { managerId: string; expiresAt: number }>()
+    private readonly loginAttempts = new Map<string, number>()
+    private readonly usedAssertions = new Map<string, number>()
+    private sweepTimer?: ReturnType<typeof setInterval>
+
     constructor(
         port: number,
         public readonly dispatcher: CmdDispatcher<WebContext>,
@@ -156,13 +122,30 @@ export class WebUI extends BaseUI<WebContext> {
         this.port = port
         this.app = express()
         this.server = http.createServer(this.app)
-        this.io = new SocketIOServer(this.server)
+        this.io = new SocketIOServer(this.server, {
+            allowRequest: (req, callback) => {
+                const origin = req.headers.origin
+                const allowed = origin === undefined
+                    ? req.headers['sec-fetch-site'] === 'same-origin'
+                    : origin === this.loginConfig?.origin
+                callback(null, allowed)
+            },
+        })
 
         this.setInitialized()
     }
 
     async onAppAttach(app: AppLike): Promise<void> {
+        this.yookassaNotifications = app.get(CAP_YooKassaNotifications)
         this.attachReposFromApp(app)
+        const cfg = readConfigSlice(app, this)
+        const telegram = (app.config as { telegram?: { botToken?: string } }).telegram
+        const botToken = cfg.botToken ?? telegram?.botToken
+        if (!botToken) throw new Error('WebUI requires web.botToken or telegram.botToken')
+        if (cfg.botToken && telegram?.botToken && cfg.botToken !== telegram.botToken) {
+            throw new Error('WebUI and TelegramUI must use the same bot')
+        }
+        this.loginConfig = { origin: cfg.origin, botUsername: cfg.botUsername, botToken }
         // Plan A: text-mode renderers identical to CLI. The Plan B
         // browser-side React runtime will register a richer renderer
         // that emits `{component, props}` JSON and let the browser dispatch
@@ -180,18 +163,18 @@ export class WebUI extends BaseUI<WebContext> {
         const msgId = crypto.randomUUID()
         const payload: Record<string, unknown> = { id: msgId, text: message, markup: mk_opts }
         if (options?.parseMode) payload.parseMode = options.parseMode
-        this.emitToUser(user_id, 'message', payload)
+        await this.emitToUser(user_id, 'message', payload)
         return msgId
     }
 
     protected async editMessageImpl(user_id: string, message_id: string, message?: string, mk_opts?: IMarkupOption[], options?: MessageOptions): Promise<void> {
         const payload: Record<string, unknown> = { id: message_id, text: message, markup: mk_opts }
         if (options?.parseMode) payload.parseMode = options.parseMode
-        this.emitToUser(user_id, 'message:edit', payload)
+        await this.emitToUser(user_id, 'message:edit', payload)
     }
 
     protected async deleteMessageImpl(user_id: string, message_id: string): Promise<void> {
-        this.emitToUser(user_id, 'message:delete', { id: message_id })
+        await this.emitToUser(user_id, 'message:delete', { id: message_id })
     }
 
     max_message_width(): number { return 80 }
@@ -210,7 +193,7 @@ export class WebUI extends BaseUI<WebContext> {
     async run(): Promise<void> {
         if (this.isActive) throw new Error('WebUI already running')
 
-        await this.ensureDefaultAdmin()
+        this.requireSlice(this.loginConfig, 'run', 'web login configuration')
 
         this.setupRoutes()
         this.setupSocketAuth()
@@ -230,11 +213,27 @@ export class WebUI extends BaseUI<WebContext> {
             })
         })
 
+        this.sweepTimer = setInterval(() => {
+            const now = Date.now()
+            for (const [token, session] of this.sessions) {
+                if (session.expiresAt <= now) this.revokeSession(token)
+            }
+            for (const store of [this.loginAttempts, this.usedAssertions]) {
+                for (const [key, expiresAt] of store) {
+                    if (expiresAt <= now) store.delete(key)
+                }
+            }
+        }, 60_000)
+        this.sweepTimer.unref()
         this.isActive = true
     }
 
     async terminate(): Promise<void> {
         if (!this.isActive) return
+        clearInterval(this.sweepTimer)
+        this.sessions.clear()
+        this.loginAttempts.clear()
+        this.usedAssertions.clear()
         this.io.close()
         this.server.close()
         await this.terminatePlugins()
@@ -246,175 +245,116 @@ export class WebUI extends BaseUI<WebContext> {
     // --- Routes ---
 
     private setupRoutes(): void {
-        this.app.use(express.json())
+        this.app.post('/api/billing/yookassa/notifications',
+            (_req: express.Request, res: express.Response, next: express.NextFunction) => {
+                if (!this.yookassaNotifications) {
+                    res.status(404).end()
+                    return
+                }
+                next()
+            },
+            express.json({ limit: '16kb' }),
+            async (req: express.Request, res: express.Response) => {
+                res.status(await this.yookassaNotifications!.accept(req.body)).end()
+            },
+            (error: { status?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+                res.status(error.status === 413 ? 413 : error.status === 400 ? 400 : 503).end()
+            },
+        )
+        this.app.use(express.json({ limit: '16kb' }))
 
         const publicDir = path.join(__dirname, 'public')
         this.app.use(express.static(publicDir))
+        const config = this.requireSlice(this.loginConfig, 'setupRoutes', 'web login configuration')
 
-        // --- Auth: login with name + password ---
-        this.app.post('/api/auth/login', async (req, res) => {
-            try {
-                const repos = this.requireRepos('login')
-                const { name, password } = req.body
-                if (!name) {
-                    res.status(400).json({ error: 'Name required' })
-                    return
-                }
-
-                const manager = await repos.manager.findByName(name)
-                if (!manager) {
-                    res.status(401).json({ error: 'Invalid credentials' })
-                    return
-                }
-
-                // Admin without password: first login — issue limited-scope session for password setup only
-                if (!manager.passwordHash) {
-                    const sessionToken = createSession(manager.userId, 'set-password')
-                    res.json({
-                        sessionToken,
-                        userId: manager.userId,
-                        name: manager.name,
-                        isAdmin: manager.isAdmin,
-                        requirePasswordChange: true,
-                    })
-                    return
-                }
-
-                if (!password || !verifyPassword(password, manager.passwordHash)) {
-                    res.status(401).json({ error: 'Invalid credentials' })
-                    return
-                }
-
-                const sessionToken = createSession(manager.userId)
-                res.json({
-                    sessionToken,
-                    userId: manager.userId,
-                    name: manager.name,
-                    isAdmin: manager.isAdmin,
-                })
-            } catch (e: unknown) {
-                log.error(`WebUI API error: ${(e as Error)?.message ?? e}`)
-                res.status(500).json({ error: 'Internal server error' })
-            }
+        this.app.use('/api/auth', (_req, res, next) => {
+            res.set('Cache-Control', 'no-store')
+            next()
         })
 
-        // --- Auth: set password (first login or change) ---
-        this.app.post('/api/auth/set-password', async (req, res) => {
-            try {
-                const repos = this.requireRepos('setPassword')
-                const { sessionToken, password } = req.body
-                if (!password || password.length < 8) {
-                    res.status(400).json({ error: 'Password must be at least 8 characters' })
-                    return
-                }
-
-                const session = getSession(sessionToken)
-                if (!session) {
-                    res.status(401).json({ error: 'Invalid session' })
-                    return
-                }
-                const manager = await repos.manager.findByUserId(Number(session.userId))
-                if (!manager) {
-                    res.status(401).json({ error: 'Invalid session' })
-                    return
-                }
-
-                await repos.manager.updateById(manager.id, { passwordHash: hashPassword(password) })
-                upgradeSessionScope(sessionToken)
-
-                res.json({
-                    ok: true,
-                    sessionToken,
-                    userId: manager.userId,
-                    name: manager.name,
-                    isAdmin: manager.isAdmin,
-                })
-            } catch (_) {
-                res.status(500).json({ error: 'Failed to set password' })
+        this.app.get('/api/auth/session', async (req, res) => {
+            const manager = await this.resolveSession(readCookie(req.headers.cookie, SESSION_COOKIE))
+            if (!manager) {
+                res.sendStatus(401)
+                return
             }
+            res.json({ name: manager.name })
         })
 
-        // --- Auth: logout ---
-        this.app.post('/api/auth/logout', (req, res) => {
-            const token = req.body.sessionToken
-            if (token) revokeSession(token)
+        this.app.post('/api/auth/attempt', (req, res) => {
+            if (req.headers.origin !== config.origin) {
+                res.sendStatus(403)
+                return
+            }
+            const previous = readCookie(req.headers.cookie, LOGIN_COOKIE)
+            if (previous) this.loginAttempts.delete(previous)
+            const attempt = crypto.randomBytes(32).toString('hex')
+            this.loginAttempts.set(attempt, Date.now() + LOGIN_TTL_MS)
+            res.cookie(LOGIN_COOKIE, attempt, { ...cookieOptions, maxAge: LOGIN_TTL_MS })
+            res.json({ attempt, botUsername: config.botUsername })
+        })
+
+        this.app.post('/api/auth/telegram', async (req, res) => {
+            if (req.headers.origin !== config.origin) {
+                res.sendStatus(403)
+                return
+            }
+            const attempt = readCookie(req.headers.cookie, LOGIN_COOKIE)
+            const now = Date.now()
+            if (!attempt || req.body?.attempt !== attempt || (this.loginAttempts.get(attempt) ?? 0) <= now) {
+                res.status(401).json({ error: 'Your login attempt expired. Reload the page and try again.' })
+                return
+            }
+            const identity = verifyTelegramLogin(req.body?.user, config.botToken, now)
+            if (!identity || (this.usedAssertions.get(identity.assertion) ?? 0) > now) {
+                res.status(401).json({ error: 'Telegram sign-in could not be verified.' })
+                return
+            }
+            this.loginAttempts.delete(attempt)
+            this.usedAssertions.set(identity.assertion, identity.expiresAt)
+            res.clearCookie(LOGIN_COOKIE, cookieOptions)
+
+            const manager = await this.requireRepos('Telegram sign-in').manager.signupWithTelegram({
+                externalId: identity.externalId,
+                name: identity.displayName,
+            })
+            if (manager.status !== 'active') {
+                res.status(403).json({ error: 'This account is banned.' })
+                return
+            }
+            const previous = readCookie(req.headers.cookie, SESSION_COOKIE)
+            if (previous) this.revokeSession(previous)
+
+            const token = crypto.randomBytes(32).toString('hex')
+            this.sessions.set(token, { managerId: manager.id, expiresAt: Date.now() + SESSION_TTL_MS })
+            res.cookie(SESSION_COOKIE, token, { ...cookieOptions, maxAge: SESSION_TTL_MS })
             res.json({ ok: true })
         })
 
-        // --- Invitation link creation (admin only, authenticated) ---
-        this.app.post('/api/invite', async (req, res) => {
-            try {
-                const repos = this.requireRepos('invite')
-                const manager = await this.resolveSession(req.body.sessionToken)
-                if (!manager?.isAdmin) {
-                    res.status(403).json({ error: 'Admin access required' })
-                    return
-                }
-                const token = crypto.randomUUID()
-                await repos.invitationLink.create({ token, createdBy: manager.userId })
-                const link = `${req.protocol}://${req.get('host')}/invite/${token}`
-                res.json({ link, token })
-            } catch (e: unknown) {
-                log.error(`WebUI API error: ${(e as Error)?.message ?? e}`)
-                res.status(500).json({ error: 'Internal server error' })
+        this.app.post('/api/auth/logout', (req, res) => {
+            if (req.headers.origin !== config.origin) {
+                res.sendStatus(403)
+                return
             }
+            const token = readCookie(req.headers.cookie, SESSION_COOKIE)
+            if (token) this.revokeSession(token)
+            res.clearCookie(SESSION_COOKIE, cookieOptions)
+            res.json({ ok: true })
         })
 
-        // --- Invitation link acceptance: register with name + password ---
-        this.app.post('/api/invite/:token/accept', async (req, res) => {
-            try {
-                const repos = this.requireRepos('inviteAccept')
-                const { name, password } = req.body
-                if (!name || !password) {
-                    res.status(400).json({ error: 'Name and password required' })
-                    return
-                }
-                if (password.length < 8) {
-                    res.status(400).json({ error: 'Password must be at least 8 characters' })
-                    return
-                }
-
-                const invite = await repos.invitationLink.findByToken(req.params.token, { onlyUnused: true })
-                if (!invite) {
-                    res.status(404).json({ error: 'Invalid or used invitation' })
-                    return
-                }
-                if (invite.expiresAt && invite.expiresAt < new Date()) {
-                    res.status(410).json({ error: 'Invitation expired' })
-                    return
-                }
-
-                const existing = await repos.manager.findByName(name)
-                if (existing) {
-                    res.status(409).json({ error: 'Name already taken' })
-                    return
-                }
-
-                const userId = crypto.randomInt(100000000, 999999999)
-                await repos.manager.createWithAccount({
-                    userId,
-                    name,
-                    isAdmin: false,
-                    useGreeting: true,
-                    passwordHash: hashPassword(password),
-                })
-
-                await repos.invitationLink.markUsed(invite.token, userId)
-
-                const sessionToken = createSession(userId)
-                res.json({ sessionToken, userId, name })
-            } catch (e: unknown) {
-                log.error(`WebUI API error: ${(e as Error)?.message ?? e}`)
-                res.status(500).json({ error: 'Internal server error' })
+        this.app.get('/api/commands', async (req, res) => {
+            const manager = await this.resolveSession(readCookie(req.headers.cookie, SESSION_COOKIE))
+            if (!manager) {
+                res.sendStatus(401)
+                return
             }
+            res.set('Cache-Control', 'no-store')
+            res.json(await this.serializeCommandsForUser(manager))
         })
 
-        // --- Available commands (static metadata only, no auth required) ---
-        this.app.get('/api/commands', (_req, res) => {
-            res.json(this.dispatcher.toUICommands().map(c => ({
-                command: c.command,
-                description: c.description,
-            })))
+        this.app.use('/api', (error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+            log.error(`WebUI API error: ${error instanceof Error ? error.message : 'unknown error'}`)
+            res.status(500).json({ error: 'Request could not be completed.' })
         })
 
         // SPA fallback
@@ -423,22 +363,21 @@ export class WebUI extends BaseUI<WebContext> {
         })
     }
 
-    // --- Socket.IO Auth (session token) ---
+    // --- Socket.IO authentication ---
 
     private setupSocketAuth(): void {
         this.io.use(async (socket: AuthenticatedSocket, next) => {
-            const sessionToken = socket.handshake.auth.sessionToken as string
-            if (!sessionToken) {
-                return next(new Error('Authentication required'))
+            try {
+                const sessionToken = readCookie(socket.request.headers.cookie, SESSION_COOKIE)
+                const manager = await this.resolveSession(sessionToken)
+                if (!manager) return next(new Error('Invalid or expired session'))
+                socket.sessionToken = sessionToken
+                socket.manager = manager
+                next()
+            } catch {
+                next(new Error('Authentication unavailable'))
             }
 
-            const manager = await this.resolveSession(sessionToken)
-            if (!manager) {
-                return next(new Error('Invalid or expired session'))
-            }
-
-            socket.manager = manager
-            next()
         })
     }
 
@@ -448,7 +387,7 @@ export class WebUI extends BaseUI<WebContext> {
         this.io.on('connection', async (rawSocket: Socket) => {
             const socket = rawSocket as AuthenticatedSocket
             const manager = socket.manager!
-            const userId = String(manager.userId)
+            const userId = accountPrincipalKey(manager)
 
             this.sockets.set(socket.id, socket)
             if (!this.userSockets.has(userId)) {
@@ -456,17 +395,34 @@ export class WebUI extends BaseUI<WebContext> {
             }
             this.userSockets.get(userId)!.add(socket.id)
 
+            socket.on('disconnect', () => {
+                this.sockets.delete(socket.id)
+                const userSet = this.userSockets.get(userId)
+                if (userSet) {
+                    userSet.delete(socket.id)
+                    if (userSet.size === 0) this.userSockets.delete(userId)
+                }
+                log.info(`WebUI: user "${manager.name}" disconnected`)
+            })
+
             log.info(`WebUI: user "${manager.name}" connected (socket ${socket.id})`)
 
+            socket.use((_packet, next) => {
+                void this.refreshSocket(socket).then(valid => {
+                    if (valid) next()
+                }).catch(() => socket.disconnect(true))
+            })
+
+            const commands = await this.serializeCommandsForUser(manager)
+            if (!await this.refreshSocket(socket)) return
             socket.emit('connected', {
-                userId: manager.userId,
+                userId,
                 name: manager.name,
-                isAdmin: manager.isAdmin,
-                commands: await this.serializeCommandsForUser(manager),
+                commands,
             })
 
             socket.on('command', async (data: { text: string }) => {
-                if (!data.text?.trim()) return
+                if (typeof data?.text !== 'string' || !data.text.trim()) return
 
                 const ctx = this.createContext(socket, data.text)
                 const [command] = data.text.split(' ')
@@ -488,14 +444,14 @@ export class WebUI extends BaseUI<WebContext> {
                     }
 
                     if (response.markup?.text) {
-                        socket.emit('message', {
+                        await this.emitToSocket(socket, 'message', {
                             id: crypto.randomUUID(),
                             text: response.markup.text,
                             type: 'command-result',
                         })
                     }
                 } catch (e: unknown) {
-                    socket.emit('message', {
+                    await this.emitToSocket(socket, 'message', {
                         id: crypto.randomUUID(),
                         text: `Error: ${(e as Error)?.message ?? e}`,
                         type: 'error',
@@ -504,19 +460,31 @@ export class WebUI extends BaseUI<WebContext> {
             })
 
             socket.on('callback', async (data: { action: string }) => {
-                if (!data.action) return
-                for (const { dashboard } of this.dispatcher.listUserDashboards(userId)) {
-                    try { await dashboard.handleCallback(data.action) } catch (_) {}
+                if (typeof data?.action !== 'string') return
+                try {
+                    for (const { dashboard, serviceName } of this.dispatcher.listUserDashboards(userId)) {
+                        const ctx = this.createContext(socket, '')
+                        if (!await this.dispatcher.checkAccess(serviceName, ctx, this.ContextType(), false)) {
+                            await dashboard.handleCallback(data.action)
+                        }
+                    }
+                } catch (error) {
+                    log.warn(`WebUI dashboard action failed: ${error instanceof Error ? error.message : 'unknown error'}`)
                 }
             })
 
             // Builder: resolve full descriptors + saved config for a command
             socket.on('builder:open', async (data: { command: string }) => {
-                if (!data.command) return
+                if (typeof data?.command !== 'string' || !data.command) return
                 try {
                     const repos = this.requireRepos('builder:open')
                     const isService = this.dispatcher.isService(data.command)
                     const ctx = this.createContext(socket, data.command)
+                    const denied = await this.dispatcher.checkAccess(data.command, ctx, this.ContextType(), false)
+                    if (denied) {
+                        await this.emitToSocket(socket, 'builder:data', { command: data.command, error: denied.markup.text })
+                        return
+                    }
                     const compiler = new CBDescriptorCompiler()
                     const descriptor = await compiler.compile(data.command, userId, this.dispatcher, ctx)
 
@@ -525,37 +493,29 @@ export class WebUI extends BaseUI<WebContext> {
                     let savedConfig: Record<string, unknown> = {}
                     if (isService) {
                         try {
-                            const owner = await repos.manager.findByUserId(manager.userId)
+                            const owner = await repos.manager.findById(manager.id)
                             if (owner?.accountId) {
                                 const account = await repos.account.handleById(owner.accountId)
                                 if (account) {
-                                    const { module } = await account.getModuleByNameOrCreate(data.command)
-                                    savedConfig = (module.record.data.args ?? {}) as Record<string, unknown>
+                                    const module = await account.getModuleByName(data.command)
+                                    savedConfig = (module?.record.data.args ?? {}) as Record<string, unknown>
                                 }
                             }
                         } catch (_) {}
                     }
 
-                    socket.emit('builder:data', {
+                    await this.emitToSocket(socket, 'builder:data', {
                         command: data.command,
                         isService,
                         fields,
                         savedConfig,
                     })
                 } catch (e: unknown) {
-                    socket.emit('builder:data', { command: data.command, error: (e as Error)?.message })
+                    await this.emitToSocket(socket, 'builder:data', { command: data.command, error: (e as Error)?.message })
                 }
             })
 
-            socket.on('disconnect', () => {
-                this.sockets.delete(socket.id)
-                const userSet = this.userSockets.get(userId)
-                if (userSet) {
-                    userSet.delete(socket.id)
-                    if (userSet.size === 0) this.userSockets.delete(userId)
-                }
-                log.info(`WebUI: user "${manager.name}" disconnected`)
-            })
+
         })
     }
 
@@ -568,7 +528,7 @@ export class WebUI extends BaseUI<WebContext> {
             text,
             socketId: socket.id,
             reply: async (message: string, extra?: { parse_mode?: string }) => {
-                socket.emit('message', {
+                await this.emitToSocket(socket, 'message', {
                     id: crypto.randomUUID(),
                     text: message,
                     parseMode: extra?.parse_mode,
@@ -578,58 +538,62 @@ export class WebUI extends BaseUI<WebContext> {
         }
     }
 
-    private emitToUser(userId: string, event: string, data: unknown): void {
-        const socketIds = this.userSockets.get(userId)
-        if (!socketIds) return
-        for (const sid of socketIds) {
-            const socket = this.sockets.get(sid)
-            if (socket) socket.emit(event, data)
-        }
+    private async emitToSocket(socket: AuthenticatedSocket, event: string, data: unknown): Promise<void> {
+        if (await this.refreshSocket(socket)) socket.emit(event, data)
     }
 
-    private async serializeCommandsForUser(_manager: ManagerRecord) {
-        const cmds = this.dispatcher.toUICommands()
+    private async emitToUser(userId: string, event: string, data: unknown): Promise<void> {
+        const socketIds = this.userSockets.get(userId)
+        if (!socketIds) return
+        await Promise.all(Array.from(socketIds, async sid => {
+            const socket = this.sockets.get(sid)
+            if (socket) await this.emitToSocket(socket, event, data)
+        }))
+    }
+
+    private async refreshSocket(socket: AuthenticatedSocket): Promise<boolean> {
+        const manager = await this.resolveSession(socket.sessionToken)
+        if (!manager || manager.id !== socket.manager?.id) {
+            socket.disconnect(true)
+            return false
+        }
+        socket.manager = manager
+        return socket.connected
+    }
+
+    private async serializeCommandsForUser(manager: ManagerRecord) {
+        const { entries: cmds } = await this.dispatcher.commandMenuFor(
+            { manager, type: 'web', reply: async () => {} }, 'web', { locale: manager.locale },
+        )
         return cmds.map(c => ({
             command: c.command,
             description: c.description,
+            ...(c.label !== `/${c.command}` || c.section ? { label: c.label, section: c.section } : {}),
             isService: this.dispatcher.isService(c.command),
             args: flattenTree(c.argsTree),
         }))
     }
 
-    private async resolveSession(sessionToken: string): Promise<ManagerRecord | null> {
-        if (!sessionToken) return null
-        const userId = getSessionUserId(sessionToken)
-        if (!userId) return null
-        return await this.requireRepos('resolveSession').manager.findByUserId(Number(userId))
+    private async resolveSession(token: string | undefined): Promise<ManagerRecord | null> {
+        if (!token) return null
+        const session = this.sessions.get(token)
+        if (!session) return null
+        if (session.expiresAt <= Date.now()) {
+            this.revokeSession(token)
+            return null
+        }
+        const manager = await this.requireRepos('resolveSession').manager.findById(session.managerId)
+        if (manager?.status !== 'active' || session.expiresAt <= Date.now()) {
+            this.revokeSession(token)
+            return null
+        }
+        return this.sessions.has(token) ? manager : null
     }
 
-    // --- Default Admin ---
-
-    private static readonly DEFAULT_ADMIN_NAME = 'admin'
-    private static readonly DEFAULT_ADMIN_USER_ID = 1
-
-    private async ensureDefaultAdmin(): Promise<void> {
-        const repos = this.requireRepos('ensureDefaultAdmin')
-        const existing = await repos.manager.findByUserId(WebUI.DEFAULT_ADMIN_USER_ID)
-        if (existing) return
-
-        await repos.manager.createWithAccount({
-            userId: WebUI.DEFAULT_ADMIN_USER_ID,
-            name: WebUI.DEFAULT_ADMIN_NAME,
-            isAdmin: true,
-            useGreeting: true,
-            // passwordHash intentionally omitted — forces password setup on first login
-        })
-        log.info(`WebUI: default admin "${WebUI.DEFAULT_ADMIN_NAME}" created — set password on first login`)
-    }
-
-    // --- Public API ---
-
-    async createInvitationLink(createdBy: number | string, expiresInMs?: number): Promise<string> {
-        const token = crypto.randomUUID()
-        const expiresAt = expiresInMs ? new Date(Date.now() + expiresInMs) : undefined
-        await this.requireRepos('createInvitationLink').invitationLink.create({ token, createdBy, expiresAt })
-        return token
+    private revokeSession(token: string): void {
+        this.sessions.delete(token)
+        for (const socket of this.sockets.values()) {
+            if (socket.sessionToken === token) socket.disconnect(true)
+        }
     }
 }

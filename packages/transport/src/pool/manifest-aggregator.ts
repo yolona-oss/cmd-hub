@@ -23,6 +23,8 @@ export interface AggregatedManifest {
     publishedCapabilities?: readonly string[]
 }
 
+export type CommandAdmission = (command: AggregatedCommand, manifest: AggregatedManifest) => string | undefined
+
 /** Mirror of `UIFederationRequires` in `@cmd-hub/core`, with cap keys resolved
  *  to plain strings. */
 export interface UIRequirementsForFiltering {
@@ -60,6 +62,13 @@ export class ManifestAggregator {
     private readonly _warnings: AttachWarning[] = []
     private readonly _changeListeners = new Set<() => void>()
 
+    constructor(private commandAdmission?: CommandAdmission) {}
+
+    setCommandAdmission(admission: CommandAdmission): void {
+        this.commandAdmission = admission
+        this.refreshProviders()
+    }
+
     /** Subscribe to attach/detach events. Returns an unsubscribe function.
      *  Listener errors are swallowed so one bad subscriber can't stall routing. */
     onChange(listener: () => void): () => void {
@@ -75,6 +84,13 @@ export class ManifestAggregator {
 
     setUIRequirements(reqs: ReadonlyArray<UIRequirementsForFiltering>): void {
         this._uiRequirements = reqs
+        this.refreshProviders()
+    }
+
+    private refreshProviders(): void {
+        for (const manifest of this.listManifests()) {
+            this.attach(manifest, undefined, { replace: true })
+        }
     }
 
     listWarnings(): ReadonlyArray<AttachWarning> {
@@ -113,27 +129,29 @@ export class ManifestAggregator {
     ): AttachResult {
         const reqs = uiRequirements ?? this._uiRequirements
 
-        if (this.byNode.has(m.nodeId)) {
-            if (!opts?.replace) {
-                return {
-                    ok: false,
-                    rejected: [{ command: '*', reason: `node ${m.nodeId} already attached` }],
-                    warnings: [],
-                }
-            }
-            // Drop prior session entries silently; one emit at end covers the whole transition.
-            this.pool.removeNode(m.nodeId)
-            this.byNode.delete(m.nodeId)
-            for (const [mod, nodes] of this.configSchemaIndex) {
-                nodes.delete(m.nodeId)
-                if (nodes.size === 0) this.configSchemaIndex.delete(mod)
+        const replacing = this.byNode.has(m.nodeId)
+        if (replacing && !opts?.replace) {
+            return {
+                ok: false,
+                rejected: [{ command: '*', reason: `node ${m.nodeId} already attached` }],
+                warnings: [],
             }
         }
 
         const published = new Set(m.publishedCapabilities ?? [])
         const warnings: AttachWarning[] = []
-
+        const accepted: Array<{ command: AggregatedCommand; eligibleUIs?: Set<string> }> = []
+        const commandNames = new Set<string>()
         for (const c of m.commands) {
+            if (commandNames.has(c.name)) {
+                return { ok: false, rejected: [{ command: c.name, reason: 'duplicate command name' }], warnings }
+            }
+            commandNames.add(c.name)
+            const denied = this.commandAdmission?.(c, m)
+            if (denied) {
+                log.warn(`ManifestAggregator: skipped "${c.name}" from "${m.nodeId}": ${denied}`)
+                continue
+            }
             const eligibleUIs = reqs.length > 0 ? new Set<string>() : undefined
             for (const ui of reqs) {
                 const missingEssential = ui.essential.filter(k => !published.has(k))
@@ -164,9 +182,8 @@ export class ManifestAggregator {
                 eligibleUIs!.add(ui.uiName)
             }
 
-            const r = this.pool.join(m.nodeId, c, eligibleUIs)
+            const r = this.pool.checkJoin(c, replacing ? m.nodeId : undefined)
             if (!r.ok) {
-                this.pool.removeNode(m.nodeId)
                 this._warnings.push(...warnings)
                 return {
                     ok: false,
@@ -174,6 +191,18 @@ export class ManifestAggregator {
                     warnings,
                 }
             }
+            accepted.push({ command: c, eligibleUIs })
+        }
+
+        if (replacing) {
+            this.pool.removeNode(m.nodeId)
+            for (const [mod, nodes] of this.configSchemaIndex) {
+                nodes.delete(m.nodeId)
+                if (nodes.size === 0) this.configSchemaIndex.delete(mod)
+            }
+        }
+        for (const { command, eligibleUIs } of accepted) {
+            this.pool.join(m.nodeId, command, eligibleUIs)
         }
 
         this.byNode.set(m.nodeId, m)
@@ -184,7 +213,7 @@ export class ManifestAggregator {
             this.configSchemaIndex.get(mod.name)!.add(m.nodeId)
         }
         this._warnings.push(...warnings)
-        log.info(`ManifestAggregator: attached node "${m.nodeId}" (${m.commands.length} commands, ${warnings.length} warning(s))`)
+        log.info(`ManifestAggregator: attached node "${m.nodeId}" (${m.commands.length} advertised commands, ${warnings.length} warning(s))`)
         this._emitChange()
         return { ok: true, warnings }
     }

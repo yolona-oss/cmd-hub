@@ -3,7 +3,7 @@
  * middlewares publish these; HubClientMiddleware + InvokeServerMiddleware
  * consume them.
  */
-import { defineCapability, type INodeFileUploader } from '@cmd-hub/common'
+import { defineCapability, SESSION_SEED_CAPABILITY, MANAGED_SESSION_CAPABILITY, type INodeFileUploader } from '@cmd-hub/common'
 import type { CmdHubProto } from '@cmd-hub/transport'
 import type { HubClient } from './runtime/hub-client'
 import type { IExecutor, NodeGrpcServerHandle } from './runtime/invoke-server'
@@ -40,3 +40,7 @@ export const CAP_NodeMetricsCollector = defineCapability<MetricsCollector>('node
  *  PUTs bytes to the returned upload URL; consumed by BaseCommandService
  *  via `BaseCommandService.setFileUploader(...)`. */
 export const CAP_NodeFileUploader = defineCapability<INodeFileUploader>('node.fileUploader')
+
+export const CAP_NodeSessionSeed = defineCapability<true>(SESSION_SEED_CAPABILITY)
+
+export const CAP_NodeManagedSession = defineCapability<true>(MANAGED_SESSION_CAPABILITY)

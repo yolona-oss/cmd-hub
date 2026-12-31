@@ -5,8 +5,8 @@ import { CommandBuilder, descCompiler } from "../builder"
 import { CmdDispatcher } from "../dispatcher"
 import log from '../../../application/logger'
 import { IUICommandDescriptor, IUI } from "../../../ui/types"
-import { isOneShot, formatEffectiveArgs } from "../../types/command"
-import { walkArgLeaves, type ArgTree } from "@cmd-hub/common"
+import { formatEffectiveArgs } from "../../types/command"
+import { CmdArgumentProxy, walkArgLeaves, type ArgTree } from "@cmd-hub/common"
 import { loadSavedSources, type SavedSources } from "../saved-sources"
 import { CBParser } from "../builder/interpreter/parser"
 import { Lexer } from "../builder/interpreter/lexer"
@@ -87,8 +87,8 @@ export class HandleCmdBuilder<UICtx extends BaseUIContext> extends AbstractCmdHa
                 parser.parseNextToken(tkn)
             }
             return new Map(parser.Values)
-        } catch (e) {
-            log.debug(`HandleCmdBuilder.parseTypedArgs: ${(e as Error).message}`)
+        } catch {
+            log.debug('Could not parse typed builder arguments')
         }
         return new Map()
     }
@@ -111,6 +111,9 @@ export class HandleCmdBuilder<UICtx extends BaseUIContext> extends AbstractCmdHa
         }
         log.debug(`startNewBuild: ${command} local=${!!dispatcher.tryGetInvokable(command)} remote=${!!dispatcher.tryGetRemoteCommand(command)} isService=${dispatcher.isService(command)} isAllArgsPassed=${dispatcher.isAllArgsPassed(command, args)}`)
 
+        const denied = await dispatcher.checkAccess(command, ctx, uiImpl.ContextType())
+        if (denied) return denied
+
         const { rest: argsNoFlag, nowSet } = extractNowFlag(args)
 
         const savedSources = await this.loadSaved(command, ctx, dispatcher)
@@ -122,7 +125,12 @@ export class HandleCmdBuilder<UICtx extends BaseUIContext> extends AbstractCmdHa
                 const typed = this.parseTypedArgs(command, tree, argsNoFlag)
                 const coverage = computeNowCoverage(tree, typed, savedSources)
                 if (coverage.covered) {
-                    return await this.dispatchNow(command, userId, coverage.effectiveArgs, ctx, uiImpl, dispatcher)
+                    log.info(`exec (now): /${command}`)
+                    return await dispatcher.executeCompiled(userId, {
+                        command,
+                        raw: new Map(Object.entries(coverage.effectiveArgs)),
+                        proxy: CmdArgumentProxy.empty(),
+                    }, ctx, uiImpl)
                 }
                 // Missing required → fall through to the builder with an info line.
                 log.info(`-now on /${command}: missing required leaves: ${coverage.missing.join(', ')}; opening builder`)
@@ -160,35 +168,14 @@ export class HandleCmdBuilder<UICtx extends BaseUIContext> extends AbstractCmdHa
         return
     }
 
-    private async dispatchNow(
-        command: string,
-        userId: string,
-        effectiveArgs: Record<string, string>,
-        ctx: UICtx,
-        uiImpl: IUI<UICtx>,
-        dispatcher: CmdDispatcher<UICtx>,
-    ): Promise<ICmdHandlerResponce> {
-        const invoker = dispatcher.RemoteInvoker
-        if (!invoker) {
-            return {
-                success: false,
-                markup: { text: 'No remote invoker attached to dispatcher' },
-                messageType: 'system' as const,
-            }
-        }
-        log.info(`exec (now): /${command} args=${JSON.stringify(effectiveArgs)}`)
-        const res = await invoker.invoke({
-            command,
-            args: effectiveArgs,
-            userId,
-            uiHandle: { ctx, uiImpl },
-            uiName: uiImpl.ContextType(),
-        })
-        return res
-    }
-
     private async handleBuildProcess(userId: string, text: string, ctx: UICtx, builder: CommandBuilder, dispatcher: CmdDispatcher<UICtx>, uiImpl: IUI<UICtx>): Promise<ICmdHandlerResponce|void> {
-        if (builder.isUserOnBuild(userId)) {
+        const activeCommand = builder.activeCommand(userId)
+        if (activeCommand) {
+            const denied = await dispatcher.checkAccess(activeCommand, ctx, uiImpl.ContextType(), false)
+            if (denied) {
+                builder.stopBuild(userId)
+                return denied
+            }
             const stepRes = builder.handle(userId, text)
 
             if (stepRes.IsCompiled) {
@@ -197,26 +184,8 @@ export class HandleCmdBuilder<UICtx extends BaseUIContext> extends AbstractCmdHa
                     uiImpl.lifecycle.scheduleCleanupByType(userId, 'builder', 5_000)
                 }
 
-                const localEntry = dispatcher.tryGetInvokable(stepRes.Result.command)
-                if (localEntry && isOneShot(localEntry.invokable)) {
-                    await localEntry.invokable.call(dispatcher, stepRes.Result.proxy, ctx, uiImpl)
-                    return {
-                        success: true,
-                        markup: { text: '' },
-                        messageType: 'system' as const,
-                    }
-                }
-
-                const invoker = dispatcher.RemoteInvoker
-                if (!invoker) {
-                    return {
-                        success: false,
-                        markup: { text: 'No remote invoker attached to dispatcher' },
-                        messageType: 'system' as const,
-                    }
-                }
                 const compiled = stepRes.Result
-                const invokeRes = await invoker.invokeLegacy(userId, compiled, ctx, uiImpl, dispatcher)
+                const invokeRes = await dispatcher.executeCompiled(userId, compiled, ctx, uiImpl)
                 if (invokeRes.validationFailed) {
                     const desc = await descCompiler.compile(compiled.command, userId, dispatcher, ctx)
                     const failedPath = invokeRes.validationFailed.argPath
@@ -264,8 +233,8 @@ export class HandleCmdBuilder<UICtx extends BaseUIContext> extends AbstractCmdHa
             if (buildSetupRes) {
                 return buildSetupRes
             }
-        } catch(e: unknown) {
-            log.error(`Cannot start build command: "${command}": ${(e as Error)?.message ?? e}`, e)
+        } catch {
+            log.debug('Could not start the command builder')
         }
 
         return await super.handle(request)

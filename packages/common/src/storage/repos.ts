@@ -1,8 +1,8 @@
 import type { NodeRecord, NodeState } from '../types/node-record'
 import type {
-    ManagerRecord, ManagerUpdate,
+    ManagerRecord, ManagerUpdate, AccountLocale,
     AccountRecord, AccountModuleRecord, AccountSessionRecord,
-    InvitationLinkRecord, CmdAliasRecord, PendingDeleteRecord,
+    CmdAliasRecord, PendingDeleteRecord,
     MessageHistoryEntry, MessageHistoryInput,
 } from './records'
 
@@ -23,6 +23,8 @@ export interface INodeRecordRepo {
     create(record: NodeRecord): Promise<void>
     findById(nodeId: string): Promise<NodeRecord | null>
     list(): Promise<NodeRecord[]>
+    listByOperator?(managerId: string): Promise<NodeRecord[]>
+    setAllowedCommands?(nodeId: string, commands?: readonly string[]): Promise<boolean>
     setState(nodeId: string, state: NodeState, options?: { onlyIfState?: NodeState }): Promise<number>
     markRegistered(
         nodeId: string,
@@ -43,16 +45,21 @@ export interface IManagerHandle {
 export interface CreateManagerInput {
     userId: number
     name: string
-    isAdmin?: boolean
     useGreeting?: boolean
     messageWidth?: number
-    passwordHash?: string
+}
+
+export interface TelegramSignupInput {
+    externalId: string
+    name: string
+    locale?: AccountLocale
 }
 
 export interface IManagerRepo {
     findById(id: string): Promise<ManagerRecord | null>
     findByUserId(userId: number | string): Promise<ManagerRecord | null>
-    findByName(name: string): Promise<ManagerRecord | null>
+    findByTelegramId(externalId: string): Promise<ManagerRecord | null>
+    signupWithTelegram(input: TelegramSignupInput): Promise<ManagerRecord>
     list(): Promise<ManagerRecord[]>
     createWithAccount(input: CreateManagerInput): Promise<ManagerRecord>
     updateById(id: string, patch: ManagerUpdate): Promise<void>
@@ -102,19 +109,6 @@ export interface IAccountRepo {
     findByOwnerId(ownerId: string): Promise<AccountRecord | null>
     handleById(id: string): Promise<IAccountHandle | null>
     handleByOwnerId(ownerId: string): Promise<IAccountHandle | null>
-}
-
-export interface CreateInvitationLinkInput {
-    token: string
-    createdBy: number | string
-    expiresAt?: Date
-}
-
-export interface IInvitationLinkRepo {
-    create(input: CreateInvitationLinkInput): Promise<InvitationLinkRecord>
-    findByToken(token: string, options?: { onlyUnused?: boolean }): Promise<InvitationLinkRecord | null>
-    listRecent(limit: number): Promise<InvitationLinkRecord[]>
-    markUsed(token: string, usedBy: number | string): Promise<void>
 }
 
 export interface CreateCmdAliasInput {

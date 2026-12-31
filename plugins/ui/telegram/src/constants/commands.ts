@@ -1,4 +1,3 @@
-import { TelegramUI } from '../telegram-ui'
 import { TgCommand, TgContext } from '../types'
 import { ICmdRegisterEntry } from '@cmd-hub/core'
 
@@ -15,9 +14,9 @@ export function toRegister(cmd: TgCommand): ICmdRegisterEntry<TgContext> {
 
 const StartCommand: TgCommand = {
     command: "start",
-    description: "Start dummy command",
-    invokable: async function(this: TelegramUI, _, ctx) {
-        await this.trackedSend(ctx.manager!.userId, "Hello, dummy comman here :-)", 'result')
+    description: "Get started",
+    invokable: async function(_, ctx) {
+        await ctx.reply("Welcome! Use /help to see the available commands.")
     }
 }
 

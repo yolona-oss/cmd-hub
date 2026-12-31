@@ -13,6 +13,5 @@ export enum DbModelsEnum {
     PendingDeletes = 'pending_deletes',
     SystemConfigs = 'system_configs',
     UserConfigs = 'user_configs',
-    InvitationLinks = 'invitation_links',
     SessionLog = 'session_log',
 }

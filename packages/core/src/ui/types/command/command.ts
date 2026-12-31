@@ -1,4 +1,4 @@
-import { WithNeighbors, type ArgTree, CmdArgumentProxy } from "@cmd-hub/common"
+import { WithNeighbors, type ArgTree, CmdArgumentProxy, type Role, type FileHandle } from "@cmd-hub/common"
 import { BaseCommandService } from './service'
 import { BaseUIContext, IUI } from "../../../ui"
 
@@ -15,6 +15,7 @@ export type CmdArgsClass = new () => object
 interface CommandSklet extends Partial<WithNeighbors> {
     readonly command: string
     readonly description: string
+    readonly roles?: readonly Role[]
     args?: CmdArgsClass
 }
 
@@ -36,6 +37,10 @@ export interface ICommandCompiled {
     /** Flat slash-delimited dot-path → string-value map. The dispatcher
      *  ships this verbatim as the proto `args` map. */
     readonly raw: ReadonlyMap<string, string>
+    readonly inputFiles?: ReadonlyMap<string, FileHandle>
+    readonly showRunPanel?: boolean
+    /** Stable identifier supplied by a trusted caller retrying the same dispatch. */
+    readonly billingRunId?: string
 }
 
 /** Single-line summary of a compiled command's effective arguments —
@@ -43,6 +48,7 @@ export interface ICommandCompiled {
  *  to the invokable. Used at the build-and-interpret → execute boundary
  *  so an operator can see exactly what got applied. */
 export function formatEffectiveArgs(compiled: ICommandCompiled): string {
+    if (compiled.command.startsWith('admin_') || compiled.command === 'become_operator' || ['my_payout', 'my_payout_confirm'].includes(compiled.command)) return `/${compiled.command}`
     if (compiled.raw.size === 0) return `/${compiled.command} (no args)`
     const parts: string[] = []
     for (const [path, value] of compiled.raw) {
@@ -66,7 +72,7 @@ type OneShotResultType = ({error?: string})|void
  *  `CmdOneShotInvokable` in `@cmd-hub/common`: that one runs on the node
  *  with a thin emit-based context; this one runs in the hub UI dispatcher
  *  with the populated arg proxy + UI context + IUI handle. */
-export type ICmdOneShot<Ctx extends BaseUIContext> = (args: CmdArgumentProxy, ctx: Ctx, uiImpl: IUI<Ctx>) => Promise<OneShotResultType>
+export type ICmdOneShot<Ctx extends BaseUIContext> = (args: CmdArgumentProxy, ctx: Ctx, uiImpl: IUI<Ctx>, billing?: { checkpoint(): Promise<void> }) => Promise<OneShotResultType>
 export type ICmdService = BaseCommandService<any>
 export type IvokeableType<UICtxType extends BaseUIContext> = ICmdOneShot<UICtxType> | ICmdService
 

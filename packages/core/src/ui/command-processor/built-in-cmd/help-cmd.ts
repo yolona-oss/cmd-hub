@@ -59,7 +59,7 @@ export const commonToString = <Ctx extends BaseUIContext>(cmdName: string, cmdCb
     return text
 }
 
-export const uiCommandsToString = (commands: IUICommandProcessed[], maxWidth?: number): string => {
+export const uiCommandsToString = (commands: ReadonlyArray<Pick<IUICommandProcessed, "command" | "description">>, maxWidth?: number): string => {
     const w = maxWidth ?? DEFAULT_WIDTH
     const body = commands.map(v => [
         `/${v.command}`,
@@ -77,10 +77,12 @@ export const uiCommandsToString = (commands: IUICommandProcessed[], maxWidth?: n
 const CommonHelp: BuiltInCommand = {
     command: BuiltInHelpCommandsEnum.HELP_COMMAND,
     description: "List all available commands.",
-    invokable: async function(this: CmdDispatcher<any>, _, ctx) {
+    invokable: async function(this: CmdDispatcher<any>, _, ctx, ui) {
         const w = ctx.manager?.messageWidth ?? undefined
-        const commands = this.toUICommands()
-        const commandsStr = uiCommandsToString(commands, w)
+        const commands = await this.commandsFor(ctx, ui.ContextType())
+        const local = ui.localHelpCommands?.(ctx) ?? []
+        const localNames = new Set(local.map(entry => entry.command))
+        const commandsStr = uiCommandsToString([...local, ...commands.filter(entry => !localNames.has(entry.command))], w)
         await ctx.reply(`<pre>${commandsStr}</pre>`, { parse_mode: 'HTML' })
     }
 }
@@ -101,8 +103,13 @@ const ConcreetHelp: BuiltInCommand = {
     command: BuiltInHelpCommandsEnum.CHELP_COMMAND,
     description: "Print help for concreet command",
     args: ConcreetHelpArgs,
-    invokable: async function(this: CmdDispatcher<any>, args: CmdArgumentProxy, ctx) {
+    invokable: async function(this: CmdDispatcher<any>, args: CmdArgumentProxy, ctx, ui) {
         const command = args.getOrThrow('command')
+        const denied = await this.checkAccess(command, ctx, ui.ContextType(), false)
+        if (denied) {
+            await ctx.reply(denied.markup.text)
+            return
+        }
 
         try {
             const w = ctx.manager?.messageWidth ?? undefined

@@ -1,8 +1,14 @@
 import 'reflect-metadata'
 import { z } from 'zod'
+import { credentials, ServerCredentials } from '@grpc/grpc-js'
+import { CmdHubProto, GrpcCmdNodeClient } from '@cmd-hub/transport'
+import { makeInvokeServerImpl, startNodeGrpcServer, type IExecutor } from '../../runtime/invoke-server'
 import {
     CmdArg,
     CmdOneShot,
+    INVOCATION_INPUT_FILES_CAP,
+    SESSION_SEED_CAPABILITY,
+    encodeSessionSeed,
     type CmdOneShotContext,
     defineCapability,
 } from '@cmd-hub/common'
@@ -51,6 +57,54 @@ function mkApp(name: string) {
 }
 
 describe('CmdNodeApp + CmdOneShot function commands', () => {
+    it('receives an input document through an actual Invoke RPC and rejects a different field', async () => {
+        class DocumentArgs {
+            @CmdArg({ required: true, displayHint: 'telegram:document' })
+            document!: string
+        }
+        const invoke = jest.fn(async (ctx: CmdOneShotContext) => {
+            const file = ctx.inputFiles?.get('document')
+            ctx.emit({ kind: 'message', text: `${file?.name}: ${file?.data.byteLength}` })
+        })
+        const app = mkApp('fn-input-documents')
+        app.useCommand(CmdOneShot({
+            name: 'read_doc', description: 'Read an input document', compatibilityId: 'example.read-doc',
+            version: '1.0.0', argsClass: DocumentArgs, invokable: invoke,
+        }))
+        await app.Initialize()
+        const executor = (app as unknown as { buildExecutor(): IExecutor }).buildExecutor()
+        expect(executor.getManifest().publishedCapabilities).toContain(INVOCATION_INPUT_FILES_CAP)
+        expect(executor.getManifest().publishedCapabilities).toContain(SESSION_SEED_CAPABILITY)
+        const server = await startNodeGrpcServer({
+            bindAddress: '127.0.0.1:0',
+            credentials: ServerCredentials.createInsecure(),
+            impl: makeInvokeServerImpl({ executor, nodeUiMessageRegistry: app.nodeUiMessageRegistry }),
+        })
+        const stub = new CmdHubProto.CmdNodeServiceClient(server.boundAddress, credentials.createInsecure())
+        const client = new GrpcCmdNodeClient({ getChannelFor: () => stub })
+        try {
+            const call = async (path: string) => {
+                const handle = await client.invoke('node', {
+                    commandName: 'read_doc', args: { document: 'input.txt' }, userId: 'user',
+                    sessionId: 'session', serviceDataBlob: encodeSessionSeed({ locale: 'ru' }),
+                    inputFiles: { files: [{ path, name: 'input.txt', mime: 'text/plain', data: Buffer.alloc(5 * 1024 * 1024) }] },
+                })
+                const events: CmdHubProto.InvokeServer[] = []
+                for await (const event of handle.events()) events.push(event)
+                return events
+            }
+            const events = await call('document')
+            expect(events.some(event => event.done !== undefined)).toBe(true)
+            expect(events.some(event => event.uiMessage && Buffer.from(event.uiMessage.payloadJson).toString().includes('input.txt: 5242880'))).toBe(true)
+            expect((await call('another_field')).at(-1)?.validationFailed?.argPath).toBe('another_field')
+            expect(invoke).toHaveBeenCalledTimes(1)
+            expect(invoke.mock.calls[0][0].sessionSeed).toEqual({ locale: 'ru' })
+        } finally {
+            stub.close()
+            await server.shutdown()
+        }
+    })
+
     it('useCommand accepts a CmdOneShotSpec and registers it under functionCommands', async () => {
         const app = mkApp(`fn-register-${Math.random().toString(36).slice(2)}`)
         app.useCommand(GreetCommand)
@@ -135,7 +189,7 @@ describe('CmdNodeApp + CmdOneShot function commands', () => {
         })
 
         expect(messages).toEqual([])
-        expect(errors).toEqual(['boom'])
+        expect(errors).toEqual([expect.stringMatching(/^Command failed\. Reference [a-f0-9]{12}\.$/)])
         expect(done).toBe(true)
 
         await app.terminate()

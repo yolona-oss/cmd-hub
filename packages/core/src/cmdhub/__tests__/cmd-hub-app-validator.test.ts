@@ -5,7 +5,6 @@ import {
     CapabilityValidationError,
     CAP_ManagerRepo,
     CAP_AccountRepo,
-    CAP_InvitationLinkRepo,
     CAP_CmdAliasRepo,
     CAP_PendingDeleteRepo,
 } from '@cmd-hub/common'
@@ -65,7 +64,6 @@ class StubUI implements IUI<any>, ConfigContributor {
 function provideStorageCaps(reg: ICapabilityRegistry): void {
     reg.provide(CAP_ManagerRepo, {} as never)
     reg.provide(CAP_AccountRepo, {} as never)
-    reg.provide(CAP_InvitationLinkRepo, {} as never)
     reg.provide(CAP_CmdAliasRepo, {} as never)
     reg.provide(CAP_PendingDeleteRepo, {} as never)
 }

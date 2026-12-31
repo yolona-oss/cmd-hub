@@ -10,15 +10,17 @@ import { MsgHistoryModel } from '../models/messages-history.model'
 /** Convert a hydrated ManagerDoc to the driver-agnostic record. */
 export function managerDocToRecord(doc: ManagerHydrated): ManagerRecord {
     return {
+        createdAt: doc._id.getTimestamp().getTime(),
         id: doc._id.toHexString(),
         userId: doc.userId,
+        identities: doc.identities.map(({ kind, externalId }) => ({ kind, externalId })),
+        status: doc.status,
+        locale: doc.locale,
         name: doc.name,
-        isAdmin: doc.isAdmin ?? false,
         online: doc.online ?? false,
         accountId: doc.account ? doc.account.toHexString() : null,
         useGreeting: doc.useGreeting ?? true,
         messageWidth: doc.messageWidth ?? null,
-        passwordHash: doc.passwordHash ?? null,
     }
 }
 

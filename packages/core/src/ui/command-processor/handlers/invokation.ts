@@ -1,72 +1,21 @@
-import log from '../../../application/logger';
-import { AbstractCmdHandler, ICmdHandlerRequest, ICmdHandlerResponce } from "./abstract-handler"
-import { BaseUIContext } from "../../../ui"
-import { anyToString } from "@cmd-hub/common"
-import { UiUnicodeSymbols } from "../../../ui"
-import { isOneShot, formatEffectiveArgs } from "../../types/command"
+import { reportUnexpectedError } from '@cmd-hub/common'
+import log from '../../../application/logger'
+import type { BaseUIContext } from '../../../ui'
+import { formatEffectiveArgs } from '../../types/command'
+import { AbstractCmdHandler, type ICmdHandlerRequest, type ICmdHandlerResponce } from './abstract-handler'
 
 export class HandleInvokation<Ctx extends BaseUIContext> extends AbstractCmdHandler<Ctx> {
-
-    public async handle(request: ICmdHandlerRequest<Ctx>): Promise<ICmdHandlerResponce> {
-        const { command, uiCtx, userId, words: args, dispatcher, uiImpl } = request
-
-        // Two-tier dispatch:
-        //  1. If `command` is in the dispatcher's local registry (built-ins
-        //     like /help, /alias, /sargs, /invite, plus any command added
-        //     via `dispatcher.register()`), compile against the local
-        //     descriptor and call its invokable in-process.
-        //  2. Otherwise route to a cmd-node via RemoteCmdInvoker, using
-        //     the same descriptor-compile path so the builder UX feels
-        //     identical for local and remote commands.
-        // Both branches go through `CommandBuilder.compile()` — the
-        // descriptor compiler picks local vs. remote based on which side
-        // of the dispatcher knows the command.
-        let res: ICmdHandlerResponce|undefined
+    async handle(request: ICmdHandlerRequest<Ctx>): Promise<ICmdHandlerResponce> {
+        const { command, uiCtx, userId, words, dispatcher, uiImpl } = request
+        const denied = await dispatcher.checkAccess(command, uiCtx, uiImpl.ContextType())
+        if (denied) return denied
         try {
-            const compiled = await dispatcher.CommandBuilder.compile(userId, command, args.join(' '), uiCtx, dispatcher)
-            const localEntry = dispatcher.tryGetInvokable(command)
-
+            const compiled = await dispatcher.CommandBuilder.compile(userId, command, words.join(' '), uiCtx, dispatcher)
             log.info(`exec: ${formatEffectiveArgs(compiled.Result)}`)
-
-            if (localEntry) {
-                if (isOneShot(localEntry.invokable)) {
-                    await localEntry.invokable.call(dispatcher, compiled.Result.proxy, uiCtx, uiImpl)
-                    return {
-                        success: true,
-                        markup: { text: '' },
-                        messageType: 'system',
-                    }
-                }
-                // Local service: fall through to RemoteCmdInvoker which
-                // handles long-running BaseCommandService-shaped invokables.
-            }
-
-            const invoker = dispatcher.RemoteInvoker
-            if (!invoker) {
-                return {
-                    success: false,
-                    markup: {
-                        text: `${UiUnicodeSymbols.error} No remote invoker attached to dispatcher`,
-                    },
-                }
-            }
-            res = await invoker.invokeLegacy(userId, compiled.Result, uiCtx, uiImpl, dispatcher)
-        } catch (e: any) {
-            log.error("Command execution error: " + anyToString(e))
-            return {
-                success: false,
-                markup: {
-                    text: `${UiUnicodeSymbols.error} Command ${UiUnicodeSymbols.arrowRight} "${command}" execution error:\n -- ${anyToString(e) || UiUnicodeSymbols.warning  + " unknown error"}`
-                }
-            }
+            return await dispatcher.executeCompiled(userId, compiled.Result, uiCtx, uiImpl)
+        } catch (error) {
+            const reference = reportUnexpectedError('Command execution', error)
+            return { success: false, markup: { text: `Could not run the command. Reference ${reference}.` }, messageType: 'system' }
         }
-
-        if (res?.success) {
-            return res
-        } else {
-            uiCtx.reply(`${UiUnicodeSymbols.error} Command ${UiUnicodeSymbols.arrowRight} "${command}" failed:\n -- ${UiUnicodeSymbols.warning} ${res?.markup?.text ?? UiUnicodeSymbols.warning  + " unknown error"}`)
-        }
-
-        return await super.handle(request)
     }
 }

@@ -61,21 +61,7 @@ export class GridFsStorageMiddleware implements IAppMiddleware, ConfigContributo
             'GridFsStorageMiddleware needs MongoStorageMiddleware (or another mongodb provider) before it',
         ))
 
-        const backend = new GridFsBackend({
-            conn: conn.connection,
-            hubPublicBaseUrl: cfg.publicBaseUrl,
-            grantTtlMs: cfg.grantTtlSeconds * 1000,
-        })
-        this.backend = backend
-
-        const router = makeGridFsUploadEndpoint({
-            fileBackend: backend,
-            grantSource: backend,
-            conn: conn.connection,
-        })
         const httpApp = express()
-        httpApp.use(router)
-
         const [host, portStr] = cfg.bindAddress.split(':')
         const port = Number(portStr)
 
@@ -86,6 +72,19 @@ export class GridFsStorageMiddleware implements IAppMiddleware, ConfigContributo
             })
             srv.once('error', reject)
         })
+
+        const publicBaseUrl = cfg.publicBaseUrl.replace(/^(https?:\/\/[^/]+):0(?=\/|$)/, `$1:${boundAddress.split(':').at(-1)}`)
+        const backend = new GridFsBackend({
+            conn: conn.connection,
+            hubPublicBaseUrl: publicBaseUrl,
+            grantTtlMs: cfg.grantTtlSeconds * 1000,
+        })
+        this.backend = backend
+        httpApp.use(makeGridFsUploadEndpoint({
+            fileBackend: backend,
+            grantSource: backend,
+            conn: conn.connection,
+        }))
 
         app.provide(CAP_FileBackend, backend)
         app.provide(CAP_FileMetadataRepo, new MongoFileMetadataRepo())

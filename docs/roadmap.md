@@ -2,6 +2,12 @@
 
 These are commitments from the v1 design that must land in v2. v1 deliberately ships with seams in place so each of these is an additive change — no breaking API revisions on the plugin-author surface.
 
+## Example application and staging redesign
+
+The current `examples/report-bot` and `staging/telegram` are temporary v2 implementations. The example depends on the staging launcher, which makes it hard to copy and adapt as a standalone application.
+
+Use the [cmd-hub boilerplate](https://github.com/yolona-oss/cmd-hub-boilerplate) as the reference for the replacement. Give the example its own entry point, config, command registration, and service code. Make its first command runnable from a fresh checkout. Have staging launch the same app with isolated configuration and test data. Review whether the separate boilerplate repository still needs to be maintained after the new starter is usable.
+
 ## Authentication hardening
 
 **External PKI via `ICertVerifier`.** v1 generates its own CA and signs node certs with `node-forge`. A compromised hub operator can forge any node. v2 accepts node certs signed by an external CA (Vault PKI engine, step-ca, AWS Private CA, corporate intermediate). Seam: drop in an alternative `ICertVerifier` implementation via `CmdHubServiceDeps.resolveFingerprint`. No changes to the registry or service-impl code.

@@ -11,6 +11,7 @@ export interface FileMetadataDoc {
     nodeId: string | null
     permanent: boolean
     expiresAt: Date | null
+    inputExpiresAt?: Date
     name: string
     mime: string
     size: number
@@ -23,6 +24,7 @@ const schema = new Schema<FileMetadataDoc>(
         nodeId:    { type: String, default: null, index: true },
         permanent: { type: Boolean, required: true },
         expiresAt: { type: Date,    default: null, index: { expireAfterSeconds: 0 } },
+        inputExpiresAt: { type: Date, index: true },
         name:      { type: String,  required: true },
         mime:      { type: String,  required: true },
         size:      { type: Number,  required: true },

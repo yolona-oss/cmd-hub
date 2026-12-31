@@ -1,15 +1,20 @@
+import { registerOperatorPayoutSettings } from './operator-payout-settings'
+import { CAP_OperatorAutoPayout, OperatorAutoPayout } from './operator-auto-payout'
+import { z } from 'zod'
 import {
     Application,
+    type ApplicationOptions,
     ConfigContributor,
     isConfigContributor,
+    readConfigSlice,
     IUI,
     CapabilityKey,
     requireCap,
     CAP_ManagerRepo,
     CAP_AccountRepo,
-    CAP_InvitationLinkRepo,
     CAP_CmdAliasRepo,
     CAP_PendingDeleteRepo,
+    CAP_NodeRecordRepo,
     CapabilityValidationError,
     log,
     type CapabilityValidationFailure,
@@ -19,18 +24,34 @@ import {
     uiMessageKindCap,
     registerBuiltinRenderers,
     CAP_SessionLogRepo,
+    CAP_ServiceStore,
+    CAP_BillingLedger,
+    BILLING_LEASE_RENEWAL_MS,
+    CAP_AdminAudit,
+    CAP_OperatorApplications,
+    CAP_OperatorStatements,
+    CAP_OperatorTransferProvider,
+    CmdArg,
+    type BaseUIContext,
     CAP_FileBackend,
     type UiMessage,
 } from '@cmd-hub/common'
 import {
     CAP_ManifestAggregator,
+    CAP_CmdNodeRegistry,
     CAP_CmdNodeClient,
     type ManifestAggregator,
     type UIRequirementsForFiltering,
     type AttachWarning,
 } from '@cmd-hub/transport'
-import { CAP_RemoteCmdInvoker, CAP_FederationRequires } from '../capabilities'
-import type { DispatcherRepos } from '../ui/command-processor/dispatcher'
+import { CAP_RemoteCmdInvoker, CAP_FederationRequires, CAP_CommandCatalog, CAP_InvocationSessionSeeder } from '../capabilities'
+import { CommandCatalog, type CommandCatalogOptions } from './command-catalog'
+import { accessConfig, CAP_OperatorAccess, resolveAccessPrincipal, type AccessResolver } from './access-policy'
+import { CAP_OperatorNodes, operatorSettlementSchema } from '../middleware/node-federation-middleware'
+import { managedSessionFactory } from './managed-sessions'
+import { OperatorStatementsService } from './operator-statements-service'
+import { OperatorTools } from './operator-tools'
+import { CmdDispatcher, type DispatcherRepos } from '../ui/command-processor/dispatcher'
 import { RemoteCmdInvoker, type DashboardSession } from '../ui/command-processor/remote-invoker'
 import { ServiceDashboard } from '../ui/command-processor/dashboard/service-dashboard'
 import { unique } from "@cmd-hub/common"
@@ -50,12 +71,25 @@ export interface IUIWithAttach {
     readonly federationRequires?: UIFederationRequires
 }
 
+class OperatorApplicationArgs {
+    @CmdArg({ description: 'Describe the node you want to operate. Leave out credentials.', required: true, position: 1 })
+    note!: string
+}
+
 interface DispatcherForAttach {
     attachManifestAggregator?(a: unknown): void
     attachRemoteInvoker?(c: unknown): void
     attachNodeClient?(c: unknown): void
     attachRepos?(r: DispatcherRepos): void
+    releaseBillingReservations?(): Promise<void>
+    attachCommandCatalog?(catalog: CommandCatalog): void
+    attachAccessPolicy?(resolve: AccessResolver): void
+    localExecutorNames?(): Iterable<string>
     collectRegisteredCommands?(): { name: string; requires: readonly CapabilityKey<unknown>[] }[]
+}
+
+export interface CmdHubAppOptions<Cfg> extends ApplicationOptions<Cfg> {
+    commandCatalog?: CommandCatalogOptions
 }
 
 /** Hub-side Application with first-class UI plugins. */
@@ -67,6 +101,25 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
     private readonly _uiMessageRegistries = new Map<IUI<any>, UiMessageRendererRegistry>()
     /** Drained in `terminate()` so re-run() doesn't accumulate listeners. */
     private _aggregatorUnsubs: Array<() => void> = []
+    private readonly federationDispatchers = new WeakSet<CmdDispatcher<BaseUIContext>>()
+    private readonly operatorDispatchers = new WeakSet<CmdDispatcher<BaseUIContext>>()
+    private payoutTimer?: NodeJS.Timeout
+    private payoutWork?: Promise<void>
+    private nextCreditIntegrityCheck = 0
+    private creditIntegrityWarning?: string
+    private billingRecovery?: NodeJS.Timeout
+    private recoveryWork?: Promise<void>
+    private operatorTools?: OperatorTools
+    readonly commandCatalog: CommandCatalog
+
+    constructor(options: CmdHubAppOptions<Cfg>) {
+        const baseSchema = options.baseSchema instanceof z.ZodObject
+            ? options.baseSchema.extend({ access: accessConfig.schema, federation: operatorSettlementSchema })
+            : options.baseSchema
+        super({ ...options, baseSchema })
+        this.commandCatalog = new CommandCatalog(options.commandCatalog)
+        this.provide(CAP_CommandCatalog, this.commandCatalog)
+    }
 
     useUI(ui: IUI<any> & IUIWithAttach): this {
         this._uis.push(ui)
@@ -130,7 +183,12 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
                     uiImpl,
                     session.userId,
                     session.sessionId,
-                    { renderUiMessage },
+                    {
+                        renderUiMessage,
+                        autoShow: session.showRunPanel ?? (session.command ? uiImpl.shouldShowRunPanel?.(session.command) : undefined),
+                        title: uiImpl.ContextType() === 'telegram' && session.command ? `/${session.command}` : undefined,
+                        locale: (session.uiHandle.ctx as { manager?: { locale?: 'en' | 'ru' } } | undefined)?.manager?.locale,
+                    },
                 )
             }
             // Optional: when storage middleware is installed, persist
@@ -138,12 +196,29 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
             // Absent → invoker runs without persistence (e.g. test harnesses).
             const sessionLogRepo = this.get(CAP_SessionLogRepo)
             const fileBackend = this.get(CAP_FileBackend)
+            const nodeRecords = this.get(CAP_NodeRecordRepo)
+            const managedServices = this.get(CAP_OperatorNodes)?.settlement.managedSessions
+            const prepareManagedSession = managedServices && Object.keys(managedServices).length
+                ? managedSessionFactory(managedServices, requireCap(this, CAP_ManagerRepo), requireCap(this, CAP_ServiceStore))
+                : undefined
             remoteInvoker = new RemoteCmdInvoker({
                 aggregator,
                 client: nodeClient,
                 createDashboard,
+                isRetryable: command => this.commandCatalog.find(command)?.retryable === true,
+                prepareManagedSession,
+                seedSession: this.get(CAP_InvocationSessionSeeder),
+                readOperatorOwner: this.has(CAP_OperatorNodes) && nodeRecords
+                    ? async nodeId => (await nodeRecords.findById(nodeId))?.operatorManagerId
+                    : undefined,
                 sessionLogRepo,
                 fileBackend,
+                isNodeActive: nodeRecords
+                    ? async (nodeId, command) => {
+                        const node = await nodeRecords.findById(nodeId)
+                        return node?.state === 'ACTIVE' && (node.allowedCommands?.includes(command) ?? true)
+                    }
+                    : undefined,
             })
             this.provide(CAP_RemoteCmdInvoker, remoteInvoker)
         }
@@ -195,10 +270,79 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
             manager:        requireCap(this, CAP_ManagerRepo,
                 'CmdHubApp needs a storage middleware that provides the manager/account/alias/etc. repo capabilities before run()'),
             account:        requireCap(this, CAP_AccountRepo),
-            invitationLink: requireCap(this, CAP_InvitationLinkRepo),
             cmdAlias:       requireCap(this, CAP_CmdAliasRepo),
             pendingDelete:  requireCap(this, CAP_PendingDeleteRepo),
             sessionLog:     this.get(CAP_SessionLogRepo),
+            billingLedger:  this.get(CAP_BillingLedger),
+        }
+
+        const ledger = repos.billingLedger
+        if (ledger) {
+            this.commandCatalog.replacePriceOverrides(await ledger.prices())
+            await ledger.recoverExpiredReservations()
+            if (!this.billingRecovery) {
+                this.nextCreditIntegrityCheck = 0
+                this.billingRecovery = setInterval(() => {
+                    this.recoveryWork ??= ledger.recoverExpiredReservations()
+                        .catch(() => { log.warn('Could not recover expired billing reservations') })
+                        .then(async () => {
+                            if (Date.now() < this.nextCreditIntegrityCheck) return
+                            this.nextCreditIntegrityCheck = Date.now() + 86_400_000
+                            try {
+                                const report = await ledger.creditIntegrity()
+                                this.creditIntegrityWarning = report.mismatchedGrants || report.orphanedGrantReferences
+                                    ? `Credit ledger: ${report.mismatchedGrants} balance mismatches and ${report.orphanedGrantReferences} missing grant references. Use /admin_billing_reconcile.`
+                                    : undefined
+                                if (this.creditIntegrityWarning) {
+                                    const warning = this.creditIntegrityWarning
+                                    log.error(warning)
+                                    const recipients = readConfigSlice(this, accessConfig).masterTelegramIds
+                                    const telegram = this._uis.find(ui => ui.ContextType() === 'telegram' && ui.isRunning())
+                                    if (telegram) {
+                                        for (const id of new Set(recipients)) {
+                                            void Promise.resolve().then(() => telegram.sendMessage(id, warning))
+                                                .catch(() => log.warn('Could not send credit ledger warning to a master'))
+                                        }
+                                    }
+                                }
+                            } catch {
+                                log.warn('Could not check credit ledger integrity')
+                            }
+                        })
+                        .finally(() => { this.recoveryWork = undefined })
+                }, BILLING_LEASE_RENEWAL_MS)
+                this.billingRecovery.unref()
+            }
+        }
+        const statementStore = this.get(CAP_OperatorStatements)
+        const federation = this.get(CAP_OperatorNodes)
+        const statements = federation && ledger && statementStore
+            ? new OperatorStatementsService(ledger, statementStore, federation.settlement)
+            : undefined
+        const transferProvider = this.get(CAP_OperatorTransferProvider)
+        if (federation?.settlement.automaticPayouts && statementStore && transferProvider && !this.payoutTimer) {
+            const payouts = new OperatorAutoPayout(statementStore, transferProvider)
+            this.provide(CAP_OperatorAutoPayout, payouts)
+            this.payoutTimer = setInterval(() => {
+                this.payoutWork ??= payouts.processPending()
+                    .catch(() => { log.warn('Could not scan automatic operator payouts') })
+                    .finally(() => { this.payoutWork = undefined })
+            }, 60_000)
+            this.payoutTimer.unref()
+        }
+        const audit = this.get(CAP_AdminAudit)
+        if (audit) {
+            const deps = {
+                managers: repos.manager, audit, catalog: this.commandCatalog, ledger: repos.billingLedger,
+                registry: this.get(CAP_CmdNodeRegistry), manifests: aggregator, remote: remoteInvoker,
+                masters: () => readConfigSlice(this, accessConfig).masterTelegramIds,
+                hubs: readConfigSlice(this, accessConfig).observedHubs,
+                statements,
+                creditIntegrityWarning: () => this.creditIntegrityWarning,
+                applications: this.has(CAP_OperatorNodes) ? this.get(CAP_OperatorApplications) : undefined,
+            }
+            if (this.operatorTools) this.operatorTools.reconnect(deps)
+            else this.operatorTools = new OperatorTools(deps)
         }
 
         // Attach every UI's dispatcher BEFORE validation, since some UIs
@@ -208,6 +352,60 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
                 await ui.onAppAttach(this)
             }
             const dispatcher = (ui as { dispatcher?: unknown }).dispatcher as DispatcherForAttach | undefined
+            if (dispatcher instanceof CmdDispatcher && this.operatorTools && ['cli', 'telegram'].includes(ui.ContextType())
+                && !this.operatorDispatchers.has(dispatcher)) {
+                this.operatorTools.install(dispatcher)
+                this.operatorDispatchers.add(dispatcher)
+            }
+            if (dispatcher instanceof CmdDispatcher && ui.ContextType() === 'telegram' && this.has(CAP_OperatorNodes)
+                && !this.federationDispatchers.has(dispatcher)) {
+                dispatcher.unBoundRegister({
+                    command: { command: 'mynode', description: 'View your provisioned nodes', roles: ['operator', 'master'] },
+                    invokable: async (_args, ctx) => {
+                        if ((ctx as { chat?: { type?: string } }).chat?.type !== 'private') return
+                        const nodes = await this.get(CAP_OperatorNodes)?.listOwnedNodes(ctx.manager.id) ?? []
+                        const lines = nodes.slice(0, 20).map(node => `${node.name} · ${node.state} · ${node.id}`)
+                        const earnings = await this.get(CAP_OperatorStatements)?.listForOperator(ctx.manager.id) ?? []
+                        const statementLines = earnings.slice(0, 10).map(item =>
+                            `${item.periodId} · ${item.minorUnits} ${item.currency} minor units · ${item.state}`,
+                        )
+                        const currency = this.get(CAP_OperatorNodes)?.settlement.settlementCurrency
+                        const preference = currency ? await this.get(CAP_OperatorStatements)?.getPreference(ctx.manager.id, currency) : undefined
+                        const settings = currency && this.has(CAP_OperatorStatements) && `${currency} payouts: ${preference?.method ?? 'manual'} · /my_payout`
+                        await ctx.reply([...lines, ...statementLines, ...(settings ? [settings] : [])].join('\n') || 'No nodes or statements are linked to your account.')
+                    },
+                })
+                if (this.get(CAP_OperatorNodes)?.settlement.applicationsOpen && this.has(CAP_OperatorApplications)) {
+                    dispatcher.unBoundRegister({
+                        command: { command: 'become_operator', description: 'Apply to operate a hub node', args: OperatorApplicationArgs, roles: ['user'] },
+                        invokable: async (args, ctx) => {
+                            if ((ctx as { chat?: { type?: string } }).chat?.type !== 'private') return
+                            const applications = this.get(CAP_OperatorApplications)
+                            if (!applications || !this.get(CAP_OperatorNodes)?.settlement.applicationsOpen) return
+                            const note = args.getOrThrow('note').trim()
+                            if (!note || note.length > 500) {
+                                await ctx.reply('Please use 1–500 characters.')
+                                return
+                            }
+                            const submitted = await applications.submit(ctx.manager.id, note)
+                            await ctx.reply(submitted ? 'Application submitted for master review.' : 'An application already exists for this account.')
+                        },
+                    })
+                }
+                if (statementStore) {
+                    registerOperatorPayoutSettings(dispatcher, () => this.get(CAP_OperatorStatements), () =>
+                        this.get(CAP_OperatorNodes)?.settlement.automaticPayouts ? this.get(CAP_OperatorTransferProvider) : undefined,
+                    )
+                }
+                this.federationDispatchers.add(dispatcher)
+            }
+            for (const name of dispatcher?.localExecutorNames?.() ?? []) {
+                this.commandCatalog.reserveLocal(name)
+            }
+            dispatcher?.attachCommandCatalog?.(this.commandCatalog)
+            dispatcher?.attachAccessPolicy?.((manager, ui) => resolveAccessPrincipal(
+                manager, ui, readConfigSlice(this, accessConfig).masterTelegramIds, this.get(CAP_OperatorAccess),
+            ))
             if (dispatcher?.attachManifestAggregator && aggregator) {
                 dispatcher.attachManifestAggregator(aggregator)
             }
@@ -223,6 +421,7 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
         }
 
         if (aggregator) {
+            aggregator.setCommandAdmission?.(this.commandCatalog.admission.bind(this.commandCatalog))
             for (const ui of this._uis) {
                 if (typeof ui.onFederationChange !== 'function') continue
                 const unsub = aggregator.onChange(() => {
@@ -292,6 +491,22 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
     }
 
     async terminate(): Promise<void> {
+        if (this.payoutTimer) clearInterval(this.payoutTimer)
+        this.payoutTimer = undefined
+        await this.payoutWork
+        if (this.has(CAP_OperatorAutoPayout)) this.revoke(CAP_OperatorAutoPayout)
+        if (this.billingRecovery) clearInterval(this.billingRecovery)
+        this.billingRecovery = undefined
+        await this.recoveryWork
+        if (this.get(CAP_BillingLedger)) {
+            const outcomes = await Promise.allSettled(this._uis.map(ui => {
+                const dispatcher = (ui as { dispatcher?: unknown }).dispatcher as DispatcherForAttach | undefined
+                return dispatcher?.releaseBillingReservations?.()
+            }))
+            if (outcomes.some(outcome => outcome.status === 'rejected')) {
+                log.error('Could not release all billing reservations during hub shutdown')
+            }
+        }
         for (const unsub of this._aggregatorUnsubs) {
             try { unsub() } catch { /* best effort */ }
         }

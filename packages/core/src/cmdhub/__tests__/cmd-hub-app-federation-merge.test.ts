@@ -5,7 +5,6 @@ import {
     Phase,
     CAP_ManagerRepo,
     CAP_AccountRepo,
-    CAP_InvitationLinkRepo,
     CAP_CmdAliasRepo,
     CAP_PendingDeleteRepo,
     type ConfigContributor,
@@ -83,7 +82,6 @@ class FakeAggregator {
 function provideStorageCaps(reg: ICapabilityRegistry): void {
     reg.provide(CAP_ManagerRepo, {} as never)
     reg.provide(CAP_AccountRepo, {} as never)
-    reg.provide(CAP_InvitationLinkRepo, {} as never)
     reg.provide(CAP_CmdAliasRepo, {} as never)
     reg.provide(CAP_PendingDeleteRepo, {} as never)
 }

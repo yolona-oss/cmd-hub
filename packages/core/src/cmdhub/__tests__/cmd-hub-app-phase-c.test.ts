@@ -92,7 +92,6 @@ function provideStorageCaps(reg: ICapabilityRegistry): void {
     const noop = {} as never
     reg.provide(defineCapability<unknown>('common.managerRepo'), noop)
     reg.provide(defineCapability<unknown>('common.accountRepo'), noop)
-    reg.provide(defineCapability<unknown>('common.invitationLinkRepo'), noop)
     reg.provide(defineCapability<unknown>('common.cmdAliasRepo'), noop)
     reg.provide(defineCapability<unknown>('common.pendingDeleteRepo'), noop)
 }

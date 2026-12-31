@@ -188,19 +188,35 @@ const nodeAdd = program
     .requiredOption('--ca-key <path>', 'path to CA private key')
     .requiredOption('--ca-cert <path>', 'path to CA certificate')
     .requiredOption('--out-dir <dir>', 'directory to write the node cert + token')
+    .option('--operator <telegramId>', 'associate the node with an existing operator account')
+    .option('--allow-command <names>', 'comma-separated command allowlist for this node')
     .option('--auto-activate', 'mark the node ACTIVE immediately (skip manual approve)', false)
 storageOptions().forEach(opt => nodeAdd.addOption(opt))
 nodeAdd.action(async (name: string, opts: StorageOptions & {
-    caKey: string, caCert: string, outDir: string, autoActivate?: boolean,
+    caKey: string, caCert: string, outDir: string, autoActivate?: boolean, operator?: string, allowCommand?: string,
 }) => {
     const ca = loadCA(opts.caKey, opts.caCert)
     const material = signNodeCert(ca, name)
-    await withStorage(opts, async (_boot, registry) => {
+    await withStorage(opts, async (boot, registry) => {
+        let operatorManagerId: string | undefined
+        if (opts.operator !== undefined) {
+            if (!/^[1-9]\d*$/.test(opts.operator)) throw new Error('Invalid operator Telegram ID')
+            if (!boot.manager) throw new Error('The configured storage driver cannot look up operator accounts')
+            const operator = await boot.manager.findByTelegramId(opts.operator)
+            if (!operator?.accountId || operator.status !== 'active') throw new Error('An active operator account is required')
+            operatorManagerId = operator.id
+        }
+        const allowedCommands = opts.allowCommand?.split(',').map(name => name.trim())
+        if (allowedCommands?.some(name => !/^[a-zA-Z0-9_-]{1,64}$/.test(name))) {
+            throw new Error('Invalid node command allowlist')
+        }
         const { nodeId, token } = await registry.provision({
             nodeName: name,
             certFingerprint: material.fingerprint,
             createdVia: 'cli',
             autoActivate: Boolean(opts.autoActivate),
+            operatorManagerId,
+            allowedCommands,
         })
         const outDir = path.resolve(opts.outDir)
         fs.mkdirSync(outDir, { recursive: true })

@@ -10,7 +10,7 @@ const VERSION = BUILTIN_VERSION
 /** Escape HTML-significant characters for Telegram's `parseMode: 'HTML'`.
  *  Telegram's HTML allows a small subset (b, i, u, s, code, pre, a) so
  *  user-controlled text must be escaped to avoid breaking the markup. */
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
     return s
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')

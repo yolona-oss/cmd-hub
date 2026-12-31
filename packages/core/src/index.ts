@@ -6,8 +6,8 @@
 // utilities, types, and constants from there directly.
 
 // Application lifecycle
-export { CmdHubApp } from './cmdhub'
-export type { IUIWithAttach, UIFederationRequires } from './cmdhub'
+export { CmdHubApp, CommandCatalog, TestPaymentProvider, YooKassaPaymentProvider, BillingPaymentIntake } from './cmdhub'
+export type { CmdHubAppOptions, CommandCatalogOptions, RemoteCommandDeclaration, CommandLinkInput, IUIWithAttach, UIFederationRequires } from './cmdhub'
 export { Application } from './application'
 
 // Middlewares
@@ -24,6 +24,7 @@ export type { RemoteInvokeInput, RemoteInvokeResult, DashboardFactory, Dashboard
 
 // Capabilities
 export * from './capabilities'
+export { CAP_OperatorAccess } from './cmdhub/access-policy'
 
 // Dashboard
 export type { DashboardEvent, DashboardOptions } from './ui/command-processor/dashboard'
@@ -32,6 +33,7 @@ export type { DashboardEvent, DashboardOptions } from './ui/command-processor/da
 export * from './ui/command-processor'
 export { AbstractCmdHandler } from './ui/command-processor/handlers/abstract-handler'
 export { CBDescriptorCompiler } from './ui/command-processor/builder/desc-compiler'
+export { loadSavedSources } from './ui/command-processor/saved-sources'
 
 // UI abstractions (cmd-hub-private — concrete CmdDispatcher binding)
 export { BaseUI } from './ui/base-ui'
@@ -40,6 +42,7 @@ export type { IBaseMarkup, IMarkupOption, IMarkupButton, IMarkupInfoType } from 
 export { CommandPublisher, TELEGRAM_COMMAND_CONSTRAINTS } from './ui/command-publisher'
 export type { CommandPublishConstraints } from './ui/command-publisher'
 export { HistoryRecorder } from './ui/history-recorder'
+export type { CommandMenu, CommandMenuEntry, CommandMenuOptions, CommandMenuMetadata, MenuText } from './ui/command-menu'
 export { ManagerControlPlugin } from './plugins/manager-control'
 
 // Command types & decorators
@@ -70,3 +73,7 @@ export type { ConfigModuleDef } from './config-registry'
 
 // Calibration callback (used by UIs wiring the /calibrate flow)
 export { handleCalibrationCallback, CALIBRATE_CB_PREFIX, CALIBRATE_WIDTHS } from './ui/command-processor/built-in-cmd/calibrate-cmd'
+export * from './middleware/node-federation-middleware'
+export * from './cmdhub/operator-settlement'
+export * from './cmdhub/operator-auto-payout'
+export * from './middleware/yookassa-reconciliation-middleware'

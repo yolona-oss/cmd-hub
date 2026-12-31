@@ -1,6 +1,6 @@
 import { RemoteCmdInvoker } from '../remote-invoker'
 import { ManifestAggregator, type ICmdNodeClient } from '@cmd-hub/transport'
-import type { ISessionLogRepo, SessionLogEntry } from '@cmd-hub/common'
+import { SESSION_SEED_CAPABILITY, decodeSessionSeed, argBranch, argLeaf, INVOCATION_INPUT_FILES_CAP, type IFileBackend, type ISessionLogRepo, type SessionLogEntry } from '@cmd-hub/common'
 
 function fakeManifest(nodeId: string, cmd: string): any {
     return {
@@ -48,6 +48,134 @@ const textEvent = (text: string) => ({
 } as any)
 
 describe('RemoteCmdInvoker', () => {
+    it.each([false, true])('retries an interrupted eligible run only before a billing checkpoint (%s)', async checkpoint => {
+        const aggregator = new ManifestAggregator()
+        aggregator.attach(fakeManifest('a', 'echo'))
+        aggregator.attach(fakeManifest('b', 'echo'))
+        const bindServingNode = jest.fn()
+        const billableCheckpoint = jest.fn(async () => {})
+        let attempts = 0
+        const invoke = jest.fn<ReturnType<ICmdNodeClient['invoke']>, Parameters<ICmdNodeClient['invoke']>>(async () => {
+            const attempt = ++attempts
+            return {
+                sessionId: 'session', send: async () => {}, cancel: async () => {},
+                async *events() {
+                    if (attempt === 1 && checkpoint) yield { seq: 0, billingCheckpoint: {} }
+                    if (attempt === 2) yield { seq: 1, done: { finalMessage: 'recovered' } }
+                },
+            }
+        })
+        const invoker = new RemoteCmdInvoker({
+            aggregator, client: { invoke }, createDashboard: fakeDashboard,
+            isRetryable: () => true, readOperatorOwner: async nodeId => 'owner-' + nodeId,
+        })
+        const result = await invoker.invoke({
+            command: 'echo', args: {}, userId: 'account:manager',
+            uiHandle: { ctx: {}, uiImpl: {} as any }, billableCheckpoint, bindServingNode,
+        })
+        if (checkpoint) {
+            expect(result.success).toBe(false)
+            expect(invoke).toHaveBeenCalledTimes(1)
+            expect(billableCheckpoint).toHaveBeenCalledTimes(1)
+        } else {
+            expect(result).toMatchObject({ success: true, markup: { text: 'recovered' } })
+            const [[first, initial], [next, retried]] = invoke.mock.calls
+            expect(first).not.toBe(next)
+            expect(initial.sessionId).toBe(retried.sessionId)
+            expect(bindServingNode).toHaveBeenNthCalledWith(2, next, 'owner-' + next, first)
+        }
+    })
+
+    it('passes a hub-generated session seed only to the selected compatible node', async () => {
+        const aggregator = new ManifestAggregator()
+        const manifest = fakeManifest('seeded', 'echo')
+        manifest.publishedCapabilities = [SESSION_SEED_CAPABILITY]
+        aggregator.attach(manifest)
+        const seedSession = jest.fn(async (_context) => ({ locale: 'ru' }))
+        const invoke = jest.fn<ReturnType<ICmdNodeClient['invoke']>, Parameters<ICmdNodeClient['invoke']>>(async () => ({
+            sessionId: 'session', send: async () => {}, cancel: async () => {},
+            async *events() { yield { seq: 1, done: { finalMessage: 'complete' } } },
+        }))
+        const invoker = new RemoteCmdInvoker({ aggregator, client: { invoke }, createDashboard: fakeDashboard, seedSession })
+        const input = {
+            command: 'echo', args: { sessionId: 'session' }, userId: 'account:manager',
+            uiHandle: { ctx: {}, uiImpl: {} as any },
+        }
+        await expect(invoker.invoke(input)).resolves.toMatchObject({ success: true })
+        expect(seedSession).toHaveBeenCalledWith({ managerId: 'manager', nodeId: 'seeded', sessionId: 'session', command: 'echo' })
+        expect(decodeSessionSeed(invoke.mock.calls[0][1].serviceDataBlob)).toEqual({ locale: 'ru' })
+        aggregator.attach(fakeManifest('legacy', 'echo'))
+        await expect(invoker.invoke({ ...input, nodeOverride: 'legacy' })).resolves.toMatchObject({ success: false })
+        expect(invoke).toHaveBeenCalledTimes(1)
+    })
+
+    it('persists a billable checkpoint before acknowledging it on the active stream', async () => {
+        const aggregator = new ManifestAggregator()
+        aggregator.attach(fakeManifest('A', 'echo'))
+        const checkpoint = jest.fn(async () => {})
+        const send = jest.fn(async () => {
+            expect(checkpoint).toHaveBeenCalledTimes(1)
+        })
+        const invoke = jest.fn<ReturnType<ICmdNodeClient['invoke']>, Parameters<ICmdNodeClient['invoke']>>(
+            async () => ({
+                sessionId: 's', send, cancel: async () => {},
+                async *events() {
+                    yield { seq: 0, billingCheckpoint: {} }
+                    yield { seq: 1, done: { finalMessage: 'finished' } }
+                },
+            }),
+        )
+        const invoker = new RemoteCmdInvoker({ aggregator, client: { invoke }, createDashboard: fakeDashboard })
+        await expect(invoker.invoke({
+            command: 'echo', args: {}, userId: 'u', billableCheckpoint: checkpoint,
+            uiHandle: { ctx: {}, uiImpl: {} as any },
+        })).resolves.toMatchObject({ success: true })
+        expect(invoke.mock.calls[0][1].billingCheckpointEnabled).toBe(true)
+        expect(send).toHaveBeenCalledWith({ billingCheckpointAck: {} })
+    })
+
+    it('sends an attachment only to a compatible provider and rejects an expired document before invoking', async () => {
+        const aggregator = new ManifestAggregator()
+        const legacy = fakeManifest('old', 'report')
+        const ready = fakeManifest('new', 'report')
+        for (const manifest of [legacy, ready]) {
+            manifest.commands[0].args = argBranch({ document: argLeaf({ displayHint: 'telegram:document' }) })
+        }
+        ready.publishedCapabilities = [INVOCATION_INPUT_FILES_CAP]
+        aggregator.attach(legacy)
+        aggregator.attach(ready)
+        const handle = { fileId: 'private-storage-id', backend: 'test', name: 'input.txt', mime: 'text/plain', size: 4, permanent: false }
+        const stat = jest.fn(async () => handle)
+        const backend = {
+            name: 'test', stat,
+            async *read() { yield Buffer.from('data') },
+        } as unknown as IFileBackend
+        const invoke = jest.fn<ReturnType<ICmdNodeClient['invoke']>, Parameters<ICmdNodeClient['invoke']>>(
+            async () => ({ sessionId: 'run', send: async () => {}, cancel: async () => {},
+                async *events() {
+                    yield textEvent('input.txt: 4 bytes')
+                    yield { seq: 2, done: { finalMessage: '' } }
+                } }),
+        )
+        const invoker = new RemoteCmdInvoker({
+            aggregator, client: { invoke }, fileBackend: backend, createDashboard: fakeDashboard,
+        })
+        const request = {
+            command: 'report', userId: 'owner', uiName: 'telegram', args: { document: 'input.txt' },
+            inputFiles: new Map([['document', handle]]), uiHandle: { ctx: {}, uiImpl: {} as any },
+        }
+        expect(await invoker.invoke(request)).toMatchObject({ success: true, markup: { text: 'input.txt: 4 bytes' } })
+        expect(invoke.mock.calls[0][0]).toBe('new')
+        expect(invoke.mock.calls[0][1].inputFiles?.files).toEqual([
+            { path: 'document', name: 'input.txt', mime: 'text/plain', data: Buffer.from('data') },
+        ])
+        stat.mockRejectedValueOnce(new Error('private-storage-id'))
+        expect(await invoker.invoke(request)).toMatchObject({
+            success: false, validationFailed: { argPath: 'document', rawValue: '' },
+        })
+        expect(invoke).toHaveBeenCalledTimes(1)
+    })
+
     it('closes the log, detaches and unregisters when the event stream throws', async () => {
         const agg = new ManifestAggregator()
         agg.attach(fakeManifest('A', 'echo'))

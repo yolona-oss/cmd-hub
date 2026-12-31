@@ -28,7 +28,11 @@ export class CommandBuilder {
         return this.usersBuild.has(userId)
     }
 
-    private stopBuild(userId: string): void {
+    activeCommand(userId: string): string | undefined {
+        return this.usersBuild.get(userId)?.command
+    }
+
+    stopBuild(userId: string): void {
         this.usersBuild.delete(userId)
     }
 

@@ -46,13 +46,14 @@ const CliTextKind: UiUiMessageKindPlugin<{ text: string }, string> = {
 const PLACEHOLDER_MANAGER: ManagerRecord = {
     id: '',
     userId: CLI_USER_ID,
+    identities: [],
+    status: 'active',
+    locale: 'en',
     name: CLI_USER_NAME,
-    isAdmin: true,
     online: false,
     accountId: null,
     useGreeting: true,
     messageWidth: null,
-    passwordHash: null,
 }
 
 export class CLIUI extends BaseUI<CLIContext> {
@@ -144,12 +145,12 @@ export class CLIUI extends BaseUI<CLIContext> {
 
         const repos = this.requireRepos('run')
         const manager = await repos.manager.createWithAccount({
-            isAdmin: true,
             name: CLI_USER_NAME,
             userId: CLI_USER_ID,
             useGreeting: true,
         })
         this.context.manager = manager
+        this.cmds = (await this.dispatcher.commandsFor(this.context, this.ContextType())).map(command => command.command)
 
         // Collect completions from plugins
         let completions = [...this.cmds]

@@ -34,6 +34,5 @@ export const BuiltInUiCommandsEnum = {
     SARGS: "sargs",
     CONFIG: "config",
     SINFO: "sinfo",
-    INVITE: "invite",
     LOG: "log",
 }

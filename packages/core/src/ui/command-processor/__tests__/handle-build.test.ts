@@ -1,3 +1,4 @@
+import { RemoteCmdInvoker } from '../remote-invoker'
 import 'reflect-metadata'
 
 const mockLog = { trace: jest.fn(), debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }
@@ -43,7 +44,7 @@ function makeDispatcher(opts: {
     dispatcher.attachRepos({
         manager: { findByUserId: jest.fn().mockResolvedValue({ id: 'o', accountId: 'a', userId: 'u' }) },
         account: { handleById: jest.fn().mockResolvedValue(account) },
-        invitationLink: {} as any, cmdAlias: {} as any, pendingDelete: {} as any,
+        cmdAlias: {} as any, pendingDelete: {} as any,
     })
 
     // Hook `loadSavedSources` by patching the module — simpler than threading repos shape.
@@ -54,7 +55,9 @@ function makeDispatcher(opts: {
     const invokeMock = opts.invokeMock ?? jest.fn().mockResolvedValue({
         success: true, markup: { text: 'ok' }, messageType: 'dashboard' as const,
     })
-    dispatcher.attachRemoteInvoker({ invoke: invokeMock, invokeLegacy: jest.fn() } as any)
+    const invoker = new RemoteCmdInvoker({} as any)
+    invoker.invoke = invokeMock
+    dispatcher.attachRemoteInvoker(invoker)
 
     return { dispatcher, invokeMock, moduleHandle }
 }

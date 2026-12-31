@@ -163,16 +163,16 @@ Built as role-gated commands running through builder v2.
 - End-to-end: extend the golden hub + node loopback test — buy credits → run → charge → node credit → close period → statement.
 - A regression test for every security finding from the 2026-11-18 review.
 
-## 10. Projects and order
+## 10. Workstreams and dependencies
 
-| # | Project | Depends on | Notes |
-|---|---|---|---|
-| 0 | Review fixes in code that stays | — | gRPC/node auth (heartbeat, write grants, nodeId/manifest mismatch, PENDING routing), hub → node TLS, dropped `replace` arg in `cmd-hub-app.ts`, stale heartbeat detaching new registrations, node reconnect, `stopAllServices` hang, duplicate command names, session-log flush, arg defaults, `CmdArg` metadata leak, `=` splitting, upload grant TTL, dependency cleanup. Excludes web login, Telegram auth gate and invites (replaced in #1). |
-| 1 | Identity and access | 0 | Accounts, roles, Telegram-only web login, access handler, catalog, invite removal, migration |
-| 2 | Billing | 1 | Ledger, plans, purchases, promocodes, providers |
-| 4 | Telegram UX and builder v2 | 1 | Menu model, builder v2, express flow; can run alongside 2 |
-| 3 | Admin and operator menus | 2, 4 | Role-gated commands on builder v2 |
-| 5 | Federation | 2, 3 | Operators, session blobs, revenue pool, payouts |
+| Workstream | Depends on | Scope |
+|---|---|---|
+| Security and Reliability Fixes | — | gRPC/node auth (heartbeat, write grants, nodeId/manifest mismatch, PENDING routing), hub → node TLS, dropped `replace` arg in `cmd-hub-app.ts`, stale heartbeat detaching new registrations, node reconnect, `stopAllServices` hang, duplicate command names, session-log flush, arg defaults, `CmdArg` metadata leak, `=` splitting, upload grant TTL, dependency cleanup. Excludes web login, Telegram auth gate and invites (covered by Identity and Access). |
+| Identity and Access | Security and Reliability Fixes | Accounts, roles, Telegram-only web login, access handler, catalog, invite removal, migration |
+| Billing and Credits | Identity and Access | Ledger, plans, purchases, promocodes, providers |
+| Telegram Workflows | Identity and Access | Menu model, builder v2, express flow; can run alongside Billing and Credits |
+| Administration and Operator Tools | Billing and Credits, Telegram Workflows | Role-gated commands on builder v2 |
+| Node Federation | Billing and Credits, Administration and Operator Tools | Operators, session blobs, revenue pool, payouts |
 
 ## 11. Out of scope
 
@@ -180,8 +180,8 @@ Built as role-gated commands running through builder v2.
 - A web admin panel and Telegram Mini Apps.
 - Languages beyond ru/en in the first release.
 
-## 12. Open questions (settled in the project specs)
+## 12. Settlement decisions
 
-- Crypto provider: CryptoBot (Crypto Pay API) vs. a self-watched TON/USDT wallet — billing spec.
-- Default `operatorShare%`, payout period and minimum payout — federation spec.
-- Settlement currency handling for Stars revenue — federation spec.
+- The shared crypto provider interface is available. The [Billing and Credits design](2026-12-30-billing-and-credits-design.md) leaves production provider integration to the application.
+- Operator settlements default to a 30% share of net period revenue, monthly closing, and a 1,000 RUB minimum. Currency, share, closing interval, minimum, and the period rates are configurable. See the [Node Federation design](2026-12-31-node-federation-design.md).
+- Hosting and deployment work follows the separate [infrastructure backlog](../../roadmap.md).

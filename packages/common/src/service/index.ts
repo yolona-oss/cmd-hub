@@ -4,3 +4,5 @@ export * from './service-context'
 export * from './service-constants'
 export * from './base-command-service'
 export * from './session-log-writer'
+
+export * from './invocation-service-store'

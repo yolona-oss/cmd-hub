@@ -1,5 +1,5 @@
 import type { IStorageConnection } from './types'
-import type { INodeRecordRepo } from './repos'
+import type { IManagerRepo, INodeRecordRepo } from './repos'
 
 /** Driver-specific config (Mongo URI, Postgres DSN, etc.). The driver
  *  module validates and consumes its own slice; `cmd-hub` treats it as
@@ -14,6 +14,7 @@ export type StorageDriverConfig = Record<string, unknown>
 export interface StorageBootstrap {
     readonly connection: IStorageConnection
     readonly nodeRecord: INodeRecordRepo
+    readonly manager?: Pick<IManagerRepo, 'findByTelegramId'>
 }
 
 /** Pluggable storage driver shape. Driver packages export one of these

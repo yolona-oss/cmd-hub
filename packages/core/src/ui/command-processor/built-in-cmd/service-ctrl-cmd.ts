@@ -1,3 +1,4 @@
+import { accountPrincipalKey } from '@cmd-hub/common'
 import { CmdArg } from "../../../ui/types/command"
 import { BuiltInServiceCommandsEnum } from "../constants"
 import { BuiltInCommand } from "../types/built-in-cmd"
@@ -19,7 +20,7 @@ const ServiceStopCommand: BuiltInCommand = {
     description: "Stop service with passed name <service-name>.",
     args: ServiceStopArgs,
     invokable: async function(this: CmdDispatcher<any>, args: CmdArgumentProxy, ctx) {
-        const userId = String(ctx.manager.userId)
+        const userId = accountPrincipalKey(ctx.manager)
 
         const serviceName = args.getOrThrow('service')
         try {
@@ -47,24 +48,18 @@ const ServiceRunCommand: BuiltInCommand = {
     description: "Run service with passed name <service-name>. NOCONFIG!!!",
     args: ServiceRunArgs,
     invokable: async function(this: CmdDispatcher<any>, args: CmdArgumentProxy, ctx, uiImpl) {
-        const userId = String(ctx.manager!.userId)
+        const userId = accountPrincipalKey(ctx.manager)
 
         const serviceName = args.getOrThrow('service')
 
         try {
-            const invoker = this.RemoteInvoker
-            if (!invoker) {
-                await ctx.reply(`${UiUnicodeSymbols.error} No remote invoker attached.`)
-                return
-            }
-            const res = await invoker.invokeLegacy(
+            const res = await this.executeCompiled(
                 userId,
                 { command: serviceName, proxy: CmdArgumentProxy.empty(), raw: new Map() },
                 ctx,
                 uiImpl,
-                this,
             )
-            await ctx.reply(`${UiUnicodeSymbols.success} Service "${serviceName}" started: ${JSON.stringify(res)}`)
+            await ctx.reply(res.success ? `Service "${serviceName}" started.` : res.markup.text)
         } catch (e: unknown) {
             await ctx.reply(`Service ${serviceName} termination error: ${anyToString(e)}.`)
         }
@@ -102,7 +97,7 @@ const ServiceSendMsgCommand: BuiltInCommand = {
     description: "Send message to service with passed name <service-name> and <message> with optional args.",
     args: ServiceSendMsgArgs,
     invokable: async function(this: CmdDispatcher<any>, args: CmdArgumentProxy, ctx) {
-        const userId = String(ctx.manager!.userId)
+        const userId = accountPrincipalKey(ctx.manager)
         const serviceName = args.getOrThrow('service')
         const messageName = args.getOrThrow('message')
         const messageArgs = args.get('args') ?? ''
@@ -125,7 +120,7 @@ const ServiceListCommand: BuiltInCommand = {
     command: BuiltInServiceCommandsEnum.LIST_COMMAND,
     description: "Show all available and active services.",
     invokable: async function(this: CmdDispatcher<any>, _args: CmdArgumentProxy, ctx) {
-        const userId = String(ctx.manager!.userId)
+        const userId = accountPrincipalKey(ctx.manager)
         const registeredNames = this.getRegistredServiceNames()
         const activeServices = this.UserActiveServices(userId)
 

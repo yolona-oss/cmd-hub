@@ -12,6 +12,21 @@ function fakeDashboard(): ServiceDashboard<any> {
 }
 
 describe('CmdDispatcher dashboard registry', () => {
+    test('tracks concurrent runs of the same command independently', () => {
+        const d = new CmdDispatcher()
+        const first = fakeDashboard()
+        const second = fakeDashboard()
+        const untrackFirst = d.trackRunDashboard('owner', 'svc', first)
+        const untrackSecond = d.trackRunDashboard('owner', 'svc', second)
+        expect(d.listUserDashboards('owner').map(entry => entry.dashboard)).toEqual([first, second])
+        expect(d.getDashboard('owner', 'svc')).toBe(second)
+
+        untrackSecond()
+        expect(d.getDashboard('owner', 'svc')).toBe(first)
+        untrackFirst()
+        expect(d.listUserDashboards('owner')).toEqual([])
+    })
+
     test('listUserDashboards returns only the requested user\'s entries', () => {
         const d = new CmdDispatcher()
         const a1 = fakeDashboard()

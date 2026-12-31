@@ -1,3 +1,4 @@
+import { accountPrincipalKey } from '@cmd-hub/common'
 import { BuiltInUiCommandsEnum } from "../constants"
 import { BuiltInCommand } from "../types/built-in-cmd"
 import { CmdArgumentProxy } from "../arg-proxy"
@@ -49,7 +50,7 @@ export const SInfoCommand: BuiltInCommand = {
     requires: [CAP_ManagerRepo, CAP_AccountRepo],
     invokable: async function(this: CmdDispatcher<any>, args: CmdArgumentProxy, ctx) {
         const repos = this.requireRepos('sinfo')
-        const userId = String(ctx.manager!.userId)
+        const userId = accountPrincipalKey(ctx.manager)
         const serviceName = args.getPos(1) ?? args.get('service')
 
         if (!serviceName) {
@@ -57,7 +58,7 @@ export const SInfoCommand: BuiltInCommand = {
             return
         }
 
-        const owner = await repos.manager.findByUserId(ctx.manager!.userId)
+        const owner = await repos.manager.findById(ctx.manager.id)
         if (!owner) { await ctx.reply(`${UiUnicodeSymbols.error} Manager not found`); return }
         if (!owner.accountId) { await ctx.reply(`${UiUnicodeSymbols.error} Manager has no account`); return }
         const account = await repos.account.handleById(owner.accountId)

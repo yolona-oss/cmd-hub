@@ -8,7 +8,6 @@ export interface IBaseUIContextManager {
      *  use whatever string id makes sense. */
     id: string
     userId: number | string
-    isAdmin?: boolean
     messageWidth?: number | null
 }
 

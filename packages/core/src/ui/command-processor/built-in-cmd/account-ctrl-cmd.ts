@@ -40,8 +40,8 @@ const SetVariableCommand: BuiltInCommand = {
     requires: [CAP_ManagerRepo, CAP_AccountRepo],
     invokable: async function(this: CmdDispatcher<any>, args: CmdArgumentProxy, ctx) {
         const repos = this.requireRepos('setVariable')
-        const userId = String(ctx.manager!.userId)
-        const owner = await repos.manager.findByUserId(userId)
+        const userId = ctx.manager.id
+        const owner = await repos.manager.findById(userId)
         if (!owner?.accountId) {
             throw new Error(`Account not found. User: ${userId}`)
         }
@@ -87,8 +87,8 @@ const RemoveVariableCommand: BuiltInCommand = {
     requires: [CAP_ManagerRepo, CAP_AccountRepo],
     invokable: async function(this: CmdDispatcher<any>, args: CmdArgumentProxy, ctx) {
         const repos = this.requireRepos('removeVariable')
-        const userId = String(ctx.manager!.userId)
-        const owner = await repos.manager.findByUserId(userId)
+        const userId = ctx.manager.id
+        const owner = await repos.manager.findById(userId)
         if (!owner?.accountId) {
             throw new Error(`${UiUnicodeSymbols.error} Account not found.\nUser: ${UiUnicodeSymbols.user} "${userId}"`)
         }
@@ -132,8 +132,8 @@ const GetVariableCommand: BuiltInCommand = {
     requires: [CAP_ManagerRepo, CAP_AccountRepo],
     invokable: async function(this: CmdDispatcher<any>, args: CmdArgumentProxy, ctx) {
         const repos = this.requireRepos('getVariable')
-        const userId = String(ctx.manager!.userId)
-        const owner = await repos.manager.findByUserId(userId)
+        const userId = ctx.manager.id
+        const owner = await repos.manager.findById(userId)
         if (!owner?.accountId) {
             throw new Error(`Account not found. User: ${userId}`)
         }

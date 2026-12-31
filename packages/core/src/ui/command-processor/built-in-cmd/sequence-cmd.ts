@@ -1,3 +1,4 @@
+import { accountPrincipalKey } from '@cmd-hub/common'
 import log from '../../../application/logger';
 import { BuiltInSeqCommandsEnum } from "../constants"
 import { CmdDispatcher } from "../dispatcher"
@@ -6,7 +7,7 @@ import { anyToString } from "@cmd-hub/common"
 import { BaseUIContext } from "../../../ui"
 
 async function handle(this: CmdDispatcher<any>, ctx: BaseUIContext, cmd: string) {
-    const userId = String(ctx.manager!.userId)
+    const userId = accountPrincipalKey(ctx.manager)
     try {
         const res = this.SequenceHandler.handle(userId, cmd)
         if (res) {

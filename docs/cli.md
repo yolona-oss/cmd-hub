@@ -260,3 +260,9 @@ The CLI itself is small — most of its security depends on:
 3. **Whether the deployed hub has TLS enabled** (the CLI hands you cert material, but using it is your job — see `node-deployment.md`)
 
 If those three are handled, the CLI's bcrypt-at-rest + CA-signed-cert design is reasonable for a v1 federation. If any of them are sloppy, no amount of CLI hardening will save you.
+
+### Federation provisioning
+
+Use `node-add --operator <telegramId>` to link a new node to an existing active Telegram-backed account. The storage driver must support account lookup. Use `--allow-command <name1,name2>` to provide a command allowlist for that node. Masters can update it on the hub through the confirmed `node-commands` operation.
+
+Operator roles and the private Telegram `/mynode` command require the opt-in `NodeFederationMiddleware`. See the [Node Federation design](superpowers/specs/2026-12-31-node-federation-design.md).

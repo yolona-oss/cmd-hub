@@ -48,7 +48,7 @@ Your new `/echo` command is now live in every UI plugin the hub hosts.
 
 Two tiers: a **cmd-hub** process hosting UI plugins, and N **cmd-node** processes running commands. Every command declares `{name, compatibility_id, version}` in its manifest; the hub forms routing pools from compatible declarations and round-robins across peers.
 
-See [`CLAUDE.md`](CLAUDE.md) and [`docs/roadmap.md`](docs/roadmap.md) for repo layout and v2 commitments.
+See [`AGENTS.md`](AGENTS.md) and [`docs/roadmap.md`](docs/roadmap.md) for repo layout and v2 commitments.
 
 ## Repository layout
 
@@ -66,8 +66,7 @@ plugins/
   ui/web/          Web UI plugin.
 
 examples/
-  ui-app/           Deployable: cmd-hub gateway + swappable UI (telegram/cli/web).
-  scraper-node/     Deployable: the org-scraper running as a cmd-node.
+  report-bot/      Telegram reference application with CSV reports and billing.
 
 docs/
   deploy/README.md  First-run sequence for docker-compose, scale/kill checks.
@@ -76,21 +75,7 @@ docs/
 
 ## Getting started (operator)
 
-See [`docs/deploy/README.md`](docs/deploy/README.md) for the full first-run sequence. Short version:
-
-```bash
-# Copy the .env templates and fill in your Telegram bot token.
-cp examples/ui-app/config/hub.env.example examples/ui-app/config/hub.env
-cp examples/scraper-node/config/node.env.example   examples/scraper-node/config/node.env
-
-# Build + bring up mongo + hub, provision a node, then bring everything up.
-docker compose build
-docker compose up -d mongo cmd-hub
-docker compose exec cmd-hub \
-  node packages/core/build/src/cli/cmd-hub-cli.js node-add scraper-1 --auto-activate
-# Paste nodeId/token into scraper-node config, then:
-docker compose up -d
-```
+The [Report Bot](examples/report-bot/README.md) and Telegram staging are temporary v2 examples. The [roadmap](docs/roadmap.md#example-application-and-staging-redesign) tracks their redesign around the cmd-hub boilerplate. Use the [node deployment guide](docs/node-deployment.md) to provision your own node.
 
 ## Getting started (plugin author)
 

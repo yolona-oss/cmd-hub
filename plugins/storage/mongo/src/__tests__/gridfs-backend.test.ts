@@ -16,8 +16,28 @@ describe('GridFsBackend', () => {
     }, 120_000)
 
     afterAll(async () => {
+        backend?.close()
         await mongoose.disconnect()
         await rs.stop()
+    })
+
+    it('stores bounded temporary input and sweeps its blob when the input expires', async () => {
+        async function* bytes() { yield Buffer.from('abcd') }
+        const handle = await backend.writeInput({ name: 'input.txt', mime: 'text/plain', ttlSeconds: 30, maxBytes: 4 }, bytes())
+        expect(await backend.stat(handle)).toMatchObject({ size: 4, name: 'input.txt' })
+        const chunks = []
+        for await (const chunk of backend.read(handle)) chunks.push(chunk)
+        expect(Buffer.concat(chunks).toString()).toBe('abcd')
+        await expect(backend.writeInput({ name: 'large.txt', mime: 'text/plain', ttlSeconds: 30, maxBytes: 3 }, bytes()))
+            .rejects.toThrow('byte limit')
+        const release = backend.holdInput(handle)
+        await backend.sweepExpiredInputs(new Date(Date.now() + 60_000))
+        expect(await backend.stat(handle)).toMatchObject({ size: 4 })
+        release()
+        await backend.sweepExpiredInputs(new Date(Date.now() + 60_000))
+        await expect(backend.stat(handle)).rejects.toThrow('unknown file')
+        const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db!)
+        expect(await bucket.find({ _id: new mongoose.Types.ObjectId(handle.fileId) }).next()).toBeNull()
     })
 
     it('issues a grant, accepts bytes, returns a FileHandle, and reads back', async () => {

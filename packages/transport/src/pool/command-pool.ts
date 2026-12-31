@@ -14,10 +14,7 @@ export interface PoolMember {
     nodeId: string
     version: string
     command: PoolCommand
-    /** Set of UI names this member is eligible to be picked by.
-     *  Empty/undefined means "eligible for all UIs" (the pre-Phase-C
-     *  default — when no UI declares federationRequires, every node is
-     *  eligible for every UI). */
+    /** Undefined admits every UI. An empty set admits none. */
     eligibleUIs?: ReadonlySet<string>
 }
 
@@ -40,7 +37,7 @@ function majorOf(version: string): number | null {
 export class CommandPool {
     private readonly pools = new Map<string, PoolEntry>()
 
-    join(nodeId: string, cmd: PoolCommand, eligibleUIs?: ReadonlySet<string>): PoolJoinResult {
+    checkJoin(cmd: PoolCommand, replacing?: string): PoolJoinResult {
         if (!cmd.name) return { ok: false, reason: 'missing command name' }
         if (!cmd.compatibilityId) return { ok: false, reason: 'missing compatibility_id' }
         if (!cmd.version) return { ok: false, reason: 'missing version' }
@@ -48,15 +45,7 @@ export class CommandPool {
         if (major === null) return { ok: false, reason: `invalid semver version: ${cmd.version}` }
 
         const existing = this.pools.get(cmd.name)
-        if (!existing) {
-            this.pools.set(cmd.name, {
-                compatibilityId: cmd.compatibilityId,
-                major,
-                members: [{ nodeId, version: cmd.version, command: cmd, eligibleUIs }],
-                rrIndex: 0,
-            })
-            return { ok: true }
-        }
+        if (!existing || (replacing && existing.members.every(member => member.nodeId === replacing))) return { ok: true }
         if (existing.compatibilityId !== cmd.compatibilityId) {
             return {
                 ok: false,
@@ -71,8 +60,25 @@ export class CommandPool {
                 reason: `incompatible major version: pool is ${existing.major}.x, this node is ${major}.x`,
             }
         }
-        existing.members.push({ nodeId, version: cmd.version, command: cmd, eligibleUIs })
         return { ok: true }
+    }
+
+    join(nodeId: string, cmd: PoolCommand, eligibleUIs?: ReadonlySet<string>): PoolJoinResult {
+        const result = this.checkJoin(cmd)
+        if (!result.ok) return result
+        const member = { nodeId, version: cmd.version, command: cmd, eligibleUIs }
+        const existing = this.pools.get(cmd.name)
+        if (existing) {
+            existing.members.push(member)
+        } else {
+            this.pools.set(cmd.name, {
+                compatibilityId: cmd.compatibilityId,
+                major: majorOf(cmd.version)!,
+                members: [member],
+                rrIndex: 0,
+            })
+        }
+        return result
     }
 
     removeNode(nodeId: string): void {
@@ -90,18 +96,18 @@ export class CommandPool {
         return [...this.pools.keys()]
     }
 
-    /** `nodeId` overrides UI eligibility; `uiName` restricts to members whose
-     *  `eligibleUIs` includes it (round-robin across the eligible subset). */
-    pick(name: string, opts?: { nodeId?: string; uiName?: string }): PoolMember | null {
+    hasProvider(name: string, uiName: string): boolean {
+        return this.members(name).some(m => !m.eligibleUIs || m.eligibleUIs.has(uiName))
+    }
+
+    /** Round-robin over providers matching the optional node and UI. */
+    pick(name: string, opts?: { nodeId?: string; uiName?: string; excluded?: ReadonlySet<string> }): PoolMember | null {
         const entry = this.pools.get(name)
         if (!entry || entry.members.length === 0) return null
-        if (opts?.nodeId) {
-            return entry.members.find((m) => m.nodeId === opts.nodeId) ?? null
-        }
-        const eligible = opts?.uiName !== undefined
-            ? entry.members.filter((m) => !m.eligibleUIs || m.eligibleUIs.has(opts.uiName!))
-            : entry.members
+        const eligible = entry.members.filter(m => !opts?.excluded?.has(m.nodeId)
+            && (opts?.uiName === undefined || !m.eligibleUIs || m.eligibleUIs.has(opts.uiName)))
         if (eligible.length === 0) return null
+        if (opts?.nodeId) return eligible.find(m => m.nodeId === opts.nodeId) ?? null
         const pick = eligible[entry.rrIndex % eligible.length]
         entry.rrIndex = (entry.rrIndex + 1) % eligible.length
         return pick

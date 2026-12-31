@@ -4,14 +4,17 @@ import type {
     ManagerRecord,
     ManagerUpdate,
     CreateManagerInput,
+    TelegramSignupInput,
 } from '@cmd-hub/common'
+import { telegramExternalId } from '@cmd-hub/common'
 import { ManagerModel, type ManagerHydrated } from '../models/manager.model'
+import { adminTransaction } from '../admin-transaction'
 import { AccountModel } from '../models/account/account.model'
 import { MongoManagerHandle, managerDocToRecord } from './manager-handle'
 
 export class MongoManagerRepo implements IManagerRepo {
     async findById(id: string): Promise<ManagerRecord | null> {
-        const doc = await ManagerModel.findById(id)
+        const doc = await ManagerModel.findById(id).session(adminTransaction.getStore() ?? null)
         return doc ? managerDocToRecord(doc) : null
     }
 
@@ -20,48 +23,75 @@ export class MongoManagerRepo implements IManagerRepo {
         return doc ? managerDocToRecord(doc) : null
     }
 
-    async findByName(name: string): Promise<ManagerRecord | null> {
-        const doc = await ManagerModel.findOne({ name })
+    async findByTelegramId(externalId: string): Promise<ManagerRecord | null> {
+        const id = telegramExternalId(externalId)
+        if (!id) return null
+        const doc = await ManagerModel.findOne({ 'identities.externalId': id })
         return doc ? managerDocToRecord(doc) : null
     }
 
+    async signupWithTelegram(input: TelegramSignupInput): Promise<ManagerRecord> {
+        const externalId = telegramExternalId(input.externalId)
+        if (!externalId) throw new Error('Invalid Telegram user ID')
+        return this.upsertWithAccount(
+            { 'identities.externalId': externalId },
+            {
+                userId: Number(externalId),
+                name: input.name,
+                identities: [{ kind: 'telegram', externalId }],
+                locale: input.locale ?? 'en',
+            },
+        )
+    }
+
     async list(): Promise<ManagerRecord[]> {
-        const docs = await ManagerModel.find()
+        const docs = await ManagerModel.find().session(adminTransaction.getStore() ?? null)
         return docs.map(managerDocToRecord)
     }
 
-    /** Two-phase create: Manager.account is null at first because Account.owner_id
-     *  must reference a Manager. We create the Manager first, then the Account
-     *  pointing back at it, then patch Manager.account. Idempotent on `userId`. */
     async createWithAccount(input: CreateManagerInput): Promise<ManagerRecord> {
-        const existing = await ManagerModel.findOne({ userId: input.userId })
-        if (existing) return managerDocToRecord(existing)
+        return this.upsertWithAccount({ userId: input.userId }, input)
+    }
 
-        const manager = await ManagerModel.create({
-            userId:        input.userId,
-            name:          input.name,
-            isAdmin:       input.isAdmin ?? false,
-            useGreeting:   input.useGreeting,
-            messageWidth:  input.messageWidth,
-            passwordHash:  input.passwordHash,
-            account:       null,
+    private async upsertWithAccount(
+        lookup: { userId: number } | { 'identities.externalId': string },
+        fields: Partial<ManagerHydrated>,
+    ): Promise<ManagerRecord> {
+        // A retry can complete signup after any of these writes.
+        const manager = await ManagerModel.findOneAndUpdate(lookup, {
+            $setOnInsert: fields,
+        }, { upsert: true, new: true, runValidators: true }).catch(async (error: unknown) => {
+            if ((error as { code?: number }).code !== 11000) throw error
+            const existing = await ManagerModel.findOne(lookup)
+            if (!existing) throw error
+            return existing
         })
-        const account = await AccountModel.create({ owner_id: manager._id, module_ids: [] })
+        if (manager.account) return managerDocToRecord(manager)
+
+        const owner = { owner_id: manager._id }
+        const account = await AccountModel.findOneAndUpdate(owner, {
+            $setOnInsert: { module_ids: [] },
+        }, { upsert: true, new: true }).catch(async (error: unknown) => {
+            if ((error as { code?: number }).code !== 11000) throw error
+            const existing = await AccountModel.findOne(owner)
+            if (!existing) throw error
+            return existing
+        })
+        await ManagerModel.updateOne({ _id: manager._id, account: null }, { $set: { account: account._id } })
         manager.account = account._id
-        await manager.save()
         return managerDocToRecord(manager)
     }
 
     async updateById(id: string, patch: ManagerUpdate): Promise<void> {
         const $set: Record<string, unknown> = {}
         if (patch.name !== undefined)         $set.name = patch.name
-        if (patch.isAdmin !== undefined)      $set.isAdmin = patch.isAdmin
+        if (patch.status !== undefined)       $set.status = patch.status
+        if (patch.locale !== undefined)       $set.locale = patch.locale
         if (patch.online !== undefined)       $set.online = patch.online
         if (patch.useGreeting !== undefined)  $set.useGreeting = patch.useGreeting
         if (patch.messageWidth !== undefined) $set.messageWidth = patch.messageWidth
-        if (patch.passwordHash !== undefined) $set.passwordHash = patch.passwordHash
         if (Object.keys($set).length === 0) return
-        await ManagerModel.updateOne({ _id: id }, { $set })
+        await ManagerModel.updateOne({ _id: id }, { $set }, { runValidators: true, session: adminTransaction.getStore() })
     }
 
     async setAllOffline(): Promise<void> {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { appendFileSync } from 'fs'
 import chalk from 'chalk'
 import { ColorName } from 'chalk'
@@ -208,3 +209,16 @@ export class log {
 // createtion time set trigger
 log.Instance
 export default log
+
+/** Link a user-facing failure to safe diagnostic locations without logging command data. */
+export function reportUnexpectedError(operation: string, error: unknown): string {
+    const reference = randomUUID().replace(/-/g, '').slice(0, 12)
+    const locations = (error instanceof Error ? error.stack ?? '' : '').split('\n')
+        .slice(1)
+        .filter(line => /^ +at /.test(line))
+        .map(line => line.match(/[/\\]([\w.-]+\.(?:[cm]?js|tsx?)):(\d+):(\d+)\)?$/)?.slice(1).join(':'))
+        .filter(Boolean)
+        .slice(0, 8)
+    log.error(`${operation} failed [${reference}]${locations.length ? ` (${locations.join(' <- ')})` : ''}`)
+    return reference
+}

@@ -1,3 +1,4 @@
+import { reportUnexpectedError } from '@cmd-hub/common'
 import { z } from 'zod'
 import { EventEmitter } from 'events'
 import {
@@ -14,23 +15,60 @@ import {
     getCmdOneShotMeta,
     bindArgsForSpec,
     makeCmdOneShotContext,
+    decodeSessionSeed,
+    invocationServiceStore,
     buildArgTreeFromClass,
     argBranch,
     unflattenArgs,
     CmdOneShotSpec,
     uiMessageKindCap,
+    walkArgLeaves,
+    INVOCATION_INPUT_FILES_CAP,
+    MAX_INVOCATION_INPUT_BYTES,
+    MAX_INVOCATION_INPUT_FILES,
+    type InvocationInputFile,
     type ArgTree,
     type ArgBranch,
+    type ArgLeaf,
 } from '@cmd-hub/common'
 import { CmdHubProto, treeToProto } from '@cmd-hub/transport'
 import { hardwareInfo } from '../manifest/hardware-info'
 import type { IExecutor, RunnableService } from '../runtime/invoke-server'
-import { runLeafValidators } from '../runtime/validate-args'
-import { CAP_NodeManifest, CAP_NodeExecutor } from '../capabilities'
+import { runLeafValidators, ValidationFailedError } from '../runtime/validate-args'
+import { CAP_NodeManifest, CAP_NodeExecutor, CAP_NodeSessionSeed, CAP_NodeManagedSession } from '../capabilities'
 
 type NodeManifest = CmdHubProto.NodeManifest
 type ProtoCommand = CmdHubProto.Command
 type InvokeStart = CmdHubProto.InvokeStart
+
+function isInputDocument(leaf: ArgLeaf): boolean {
+    return leaf.type === 'string' && leaf.displayHint === 'telegram:document'
+}
+
+function bindInputFiles(start: InvokeStart, tree: ArgTree, prefix = ''): ReadonlyMap<string, InvocationInputFile> {
+    const schema = new Map(Array.from(walkArgLeaves(tree))
+        .filter(({ leaf }) => isInputDocument(leaf))
+        .map(({ pathKey, leaf }) => [prefix + pathKey, leaf]))
+    const files = start.inputFiles?.files ?? []
+    if (files.length > MAX_INVOCATION_INPUT_FILES) throw new Error('Too many input documents')
+    let remaining = MAX_INVOCATION_INPUT_BYTES
+    const bound = new Map<string, InvocationInputFile>()
+    for (const { path, name, mime, data } of files) {
+        const key = path.slice(prefix.length)
+        if (!schema.has(path) || bound.has(key) || !name || name.length > 255 || mime.length > 255) {
+            throw new ValidationFailedError(path, 'Invalid input document', '')
+        }
+        remaining -= data.byteLength
+        if (remaining < 0) throw new Error('Input documents exceed the byte limit')
+        bound.set(key, { name, mime, data })
+    }
+    for (const [path, leaf] of schema) {
+        if ((leaf.required || Object.hasOwn(start.args, path)) && !bound.has(path.slice(prefix.length))) {
+            throw new ValidationFailedError(path, 'Attach a document to this field', '')
+        }
+    }
+    return bound
+}
 
 interface HubConfigFragment {
     hub?: Record<'nodeId' | 'nodeName' | 'version', unknown>
@@ -106,13 +144,18 @@ function makeOneShotService(
     spec: CmdOneShotSpec,
     start: InvokeStart,
     app: Application<unknown>,
+    inputFiles: ReadonlyMap<string, InvocationInputFile>,
+    billableCheckpoint?: () => Promise<void>,
 ): RunnableService {
     const ee = new EventEmitter()
     const ctx = makeCmdOneShotContext({
         args: bindArgsForSpec(spec, start.args),
         userId: start.userId,
         sessionId: start.sessionId,
+        sessionSeed: decodeSessionSeed(start.serviceDataBlob),
         registry: app,
+        inputFiles,
+        billableCheckpoint,
         emit: (event) => {
             // Translate the OneShot context's free-form text events into
             // the unified `uiMessage` channel — there's no legacy text
@@ -134,8 +177,8 @@ function makeOneShotService(
             try {
                 await spec.invokable(ctx)
                 ee.emit('done', '')
-            } catch (e: unknown) {
-                const text = e instanceof Error ? e.message : String(e)
+            } catch (error) {
+                const text = `Command failed. Reference ${reportUnexpectedError('Node command execution', error)}.`
                 ee.emit('uiMessage', { kind: 'text', text, severity: 'error' })
                 ee.emit('done', '')
             }
@@ -243,15 +286,19 @@ export class CmdNodeApp<Cfg = unknown> extends Application<Cfg> {
     async buildManifest(): Promise<NodeManifest> {
         const commands: ProtoCommand[] = []
         const serviceCommands: ProtoCommand[] = []
+        let acceptsInputFiles = false
         for (const [, cls] of this._serviceClasses) {
             const meta = getCmdServiceMeta(cls)
             if (!meta) continue
+            const tree = buildServiceTree(cls)
+            acceptsInputFiles ||= Array.from(walkArgLeaves(tree)).some(({ pathKey, leaf }) =>
+                pathKey.startsWith('args/') && isInputDocument(leaf))
             const cmd: ProtoCommand = {
                 name: meta.name,
                 compatibilityId: meta.compatibilityId,
                 version: meta.version,
                 description: meta.description,
-                args: treeToProto(buildServiceTree(cls)),
+                args: treeToProto(tree),
                 aliases: [],
                 requires: (meta.requires ?? []).map(k => k as string),
             }
@@ -262,6 +309,7 @@ export class CmdNodeApp<Cfg = unknown> extends Application<Cfg> {
             const tree: ArgTree = spec.argsClass
                 ? buildArgTreeFromClass(spec.argsClass)
                 : argBranch({})
+            acceptsInputFiles ||= Array.from(walkArgLeaves(tree)).some(({ leaf }) => isInputDocument(leaf))
             commands.push({
                 name: spec.name,
                 compatibilityId: spec.compatibilityId,
@@ -289,6 +337,7 @@ export class CmdNodeApp<Cfg = unknown> extends Application<Cfg> {
             hardware: hardwareInfo(),
             metrics: { gauges: [], counters: [], histograms: [] },
             publishedCapabilities: [
+                ...(acceptsInputFiles ? [INVOCATION_INPUT_FILES_CAP] : []),
                 ...this.manifestSnapshot().capabilities.map(c => c.key),
                 // One cap per UiMessage kind this node may emit. UIs whose
                 // `federationRequires.supported` lists matching caps render
@@ -314,13 +363,14 @@ export class CmdNodeApp<Cfg = unknown> extends Application<Cfg> {
         const app = this
 
         return {
-            async createService(start: InvokeStart): Promise<RunnableService> {
+            async createService(start: InvokeStart, checkpoint?: () => Promise<void>, writeSession?: (updates: Record<string, unknown>) => Promise<void>): Promise<RunnableService> {
                 const fnSpec = functionCommands.get(start.commandName)
                 if (fnSpec) {
-                    if (fnSpec.argsClass) {
-                        runLeafValidators(buildArgTreeFromClass(fnSpec.argsClass), start.args)
-                    }
-                    return makeOneShotService(fnSpec, start, app)
+                    if (start.managedSession) throw new Error('Managed sessions require a command service')
+                    const tree = fnSpec.argsClass ? buildArgTreeFromClass(fnSpec.argsClass) : argBranch({})
+                    const inputFiles = bindInputFiles(start, tree)
+                    runLeafValidators(tree, start.args)
+                    return makeOneShotService(fnSpec, start, app, inputFiles, checkpoint)
                 }
                 const cls = serviceClasses.get(start.commandName)
                 if (!cls) {
@@ -335,20 +385,34 @@ export class CmdNodeApp<Cfg = unknown> extends Application<Cfg> {
                 // bad value is caught before any constructor side effects.
                 const argsTree = buildArgTreeFromClass(meta.args)
                 const intercomTree = buildArgTreeFromClass(meta.intercom)
+                const inputFiles = bindInputFiles(start, argsTree, 'args/')
                 runLeafValidators(argsTree, start.args, 'args/')
                 runLeafValidators(intercomTree, start.args, 'intercom/')
 
                 const sliced = sliceArgsByPrefix(start.args, ['args', 'intercom'])
                 const args = unflattenArgs(argsTree, sliced.args)
                 const intercom = unflattenArgs(intercomTree, sliced.intercom)
+                const sessionSeed = decodeSessionSeed(start.serviceDataBlob)
                 const input: ServiceConstructorInput = {
                     args, intercom,
                     sessionId: start.sessionId,
-                    sessionData: {},
+                    sessionData: sessionSeed ?? {},
                 }
                 // `name` is persisted into `account_modules.name` as a string,
                 // so pass the registered command name (not `input`).
-                return new cls(start.userId, input, start.commandName)
+                const service = new cls(start.userId, input, start.commandName)
+                if (start.managedSession) {
+                    if (!(service instanceof BaseCommandService) || !writeSession || !sessionSeed) {
+                        throw new Error('Managed session service is unavailable')
+                    }
+                    service.setInvocationStore(invocationServiceStore(sessionSeed, writeSession))
+                }
+                if (inputFiles.size) {
+                    if (!(service instanceof BaseCommandService)) throw new Error('Service cannot accept input documents')
+                    service.setInvocationInputFiles(inputFiles)
+                }
+                if (checkpoint && service instanceof BaseCommandService) service.setInvocationCheckpoint(checkpoint)
+                return service
             },
             getManifest(): NodeManifest {
                 return getCachedManifest()
@@ -391,6 +455,8 @@ export class CmdNodeApp<Cfg = unknown> extends Application<Cfg> {
 
     async Initialize(): Promise<void> {
         this.provide(CAP_NodeExecutor, this.buildExecutor())
+        this.provide(CAP_NodeSessionSeed, true)
+        this.provide(CAP_NodeManagedSession, true)
         // Manifest is built at BeforeServices, after Storage/Transport caps
         // have published — building earlier would ship an empty
         // publishedCapabilities and break UI federationRequires checks.

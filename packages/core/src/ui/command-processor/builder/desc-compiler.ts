@@ -48,6 +48,8 @@ export class CBDescriptorCompiler {
         dispatcher: AnyDispatcher,
         _ctx: BaseUIContext,
     ): Promise<IUICommandDescriptor> {
+        const declared = dispatcher.tryGetDeclaredCommand(command)
+        if (declared) return { tree: declared.argsTree, slice: declared.service ? 'args' : undefined }
         const local = dispatcher.tryGetInvokable(command)
         if (local) {
             const isService = dispatcher.isService(command)

@@ -4,6 +4,8 @@ import type { NodeRecord } from '@cmd-hub/common'
 const schema = new Schema<NodeRecord>(
     {
         nodeId:             { type: String, required: true, unique: true, index: true },
+        operatorManagerId: { type: String, index: true, sparse: true },
+        allowedCommands:    { type: [String], default: undefined },
         nodeName:           { type: String, required: true },
         state:              { type: String, enum: ['PENDING', 'ACTIVE', 'DISABLED'], required: true },
         certFingerprint:    { type: String, required: true },

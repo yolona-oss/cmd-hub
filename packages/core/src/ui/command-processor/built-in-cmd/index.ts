@@ -8,7 +8,6 @@ export * from './dashboard-panel'
 export * from './sargs-cmd'
 export * from './config-cmd'
 export * from './sinfo-cmd'
-export * from './invite-cmd'
 export * from './log-cmd'
 
 import { BaseUIContext } from '../../../ui'
@@ -34,6 +33,7 @@ export function toRegister<UICtx extends BaseUIContext>(
         command: {
             command: cmd.command,
             description: cmd.description,
+            roles: cmd.roles,
             args: cmd.args,
             next: cmd.next,
             prev: cmd.prev

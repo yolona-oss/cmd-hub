@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { BaseUIContext } from "../../../ui/types"
 // Wider `@cmd-hub/common` IUI so callers don't re-narrow.
 import type { IUI, UiMessage } from "@cmd-hub/common"
@@ -23,6 +24,9 @@ export type DashboardEvent =
     | { kind: 'liveLog'; lines: string[] }
 
 export interface DashboardOptions {
+    autoShow?: boolean
+    title?: string
+    locale?: 'en' | 'ru'
     sendIntercom?: (actionId: string, args: string[]) => Promise<void> | void
     maxWidth?: number
     /** UI-specific UiMessage renderer. The hub wires this to the per-UI
@@ -34,6 +38,8 @@ export interface DashboardOptions {
 }
 
 export class ServiceDashboard<Ctx extends BaseUIContext = BaseUIContext> {
+    readonly runId = randomUUID()
+    readonly startedAt = Date.now()
     /** Full UiMessage history for this session — ordered, never trimmed.
      *  Display-side `buildText()` head-truncates for the platform's
      *  message-size cap, but the underlying array retains everything so
@@ -47,6 +53,13 @@ export class ServiceDashboard<Ctx extends BaseUIContext = BaseUIContext> {
     private renderTimer: ReturnType<typeof setTimeout> | null = null
     private attached = false
     private terminated = false
+    private stage: 'Queued' | 'Running' | 'Finishing' | 'Done' | 'Failed' | 'Interrupted' | 'Stopping' = 'Queued'
+    private sawFailure = false
+    private confirmStop = false
+    private showDetails: boolean
+    private readonly title?: string
+    private readonly locale?: 'en' | 'ru'
+    private readonly autoShow: boolean
 
     public readonly progress = new ProgressTracker()
     private intercomActions: Array<{ id: string, label: string, icon?: string, args?: string[] }> = []
@@ -66,6 +79,10 @@ export class ServiceDashboard<Ctx extends BaseUIContext = BaseUIContext> {
         this.userId = userId
         this.sessionId = sessionId
         this.maxWidth = options.maxWidth ?? uiImpl.max_message_width()
+        this.title = options.title
+        this.locale = options.locale
+        this.autoShow = options.autoShow ?? true
+        this.showDetails = !this.title
         this.sendIntercom = options.sendIntercom ?? (async () => { /* no-op */ })
         const uiName = uiImpl.ContextType()
         this._renderUiMessage = options.renderUiMessage
@@ -82,24 +99,26 @@ export class ServiceDashboard<Ctx extends BaseUIContext = BaseUIContext> {
     }
 
     async attach(): Promise<void> {
+        this.attached = true
+        if (!this.autoShow) return
         const text = `<pre>${this.buildText()}</pre>`
         const buttons = this.buildButtons()
         this.messageId = await this.uiImpl.sendMessage(this.userId, text, buttons, { parseMode: 'HTML' })
-        this.attached = true
     }
 
-    async detach(): Promise<void> {
+    async detach(status = 'Service ended'): Promise<void> {
         if (this.renderTimer) {
             clearTimeout(this.renderTimer)
             this.renderTimer = null
         }
         this.attached = false
+        if (status === 'Interrupted') this.stage = 'Interrupted'
         // Keep the message as a final state snapshot — don't delete.
         // Strip ctrl buttons via one final edit; `Service ended` line lands
         // outside the underlying log so it's clearly UI metadata.
         if (this.messageId) {
             try {
-                const text = `<pre>${this.buildText()}\n${escapeHtml(UiUnicodeSymbols.info)} Service ended</pre>`
+                const text = `<pre>${this.buildText()}${this.title ? '' : '\n' + escapeHtml(status)}</pre>`
                 await this.uiImpl.editMessage(this.userId, this.messageId, text, undefined, { parseMode: 'HTML' })
             } catch (_) {}
         }
@@ -135,7 +154,17 @@ export class ServiceDashboard<Ctx extends BaseUIContext = BaseUIContext> {
 
     get isAttached() { return this.attached }
 
+    ownsActiveMessage(messageId: string): boolean {
+        return this.attached && !this.terminated && this.messageId === messageId
+    }
+
     get SessionId() { return this.sessionId }
+
+    setStage(stage: 'Running' | 'Finishing' | 'Failed'): void {
+        if (this.terminated || this.stage === 'Stopping') return
+        this.stage = stage
+        this.scheduleRender()
+    }
 
     /** Read-only snapshot of the full log. Used by `/log` and tests; the
      *  on-disk repo is the canonical source of truth across restarts. */
@@ -208,6 +237,7 @@ export class ServiceDashboard<Ctx extends BaseUIContext = BaseUIContext> {
                     severity: 'success',
                 })
                 this.terminated = true
+                this.stage = this.sawFailure ? 'Failed' : 'Done'
                 // Fire-and-forget: render + detach. Do not await — onEvent is sync.
                 void (async () => {
                     try { await this.renderNow() } catch (_) {}
@@ -215,6 +245,7 @@ export class ServiceDashboard<Ctx extends BaseUIContext = BaseUIContext> {
                 })()
                 return
             case 'uiMessage':
+                if (e.message.severity === 'error') this.sawFailure = true
                 this.logEntries.push(e.message)
                 this.scheduleRender()
                 return
@@ -231,7 +262,10 @@ export class ServiceDashboard<Ctx extends BaseUIContext = BaseUIContext> {
     }
 
     async handleCallback(action: string): Promise<void> {
-        if (action.startsWith('intercom_')) {
+        if (action === 'details' && this.title) {
+            this.showDetails = !this.showDetails
+            await this.renderNow()
+        } else if (action.startsWith('intercom_')) {
             const actionId = action.slice('intercom_'.length)
             const intercom = this.intercomActions.find(a => a.id === actionId)
             if (intercom) {
@@ -241,8 +275,21 @@ export class ServiceDashboard<Ctx extends BaseUIContext = BaseUIContext> {
             try { await this.sendIntercom('pause', []) } catch (_) {}
         } else if (action === 'resume') {
             try { await this.sendIntercom('resume', []) } catch (_) {}
-        } else if (action === 'stop') {
-            try { await this.sendIntercom('stop', []) } catch (_) {}
+        } else if (action === 'stop' && this.title) {
+            this.confirmStop = true
+            await this.renderNow()
+        } else if (action === 'cancel_stop') {
+            this.confirmStop = false
+            await this.renderNow()
+        } else if (action === 'stop' || (action === 'confirm_stop' && this.confirmStop)) {
+            try {
+                await this.sendIntercom('stop', [])
+                if (this.title) {
+                    this.stage = 'Stopping'
+                    this.confirmStop = false
+                    await this.renderNow()
+                }
+            } catch (_) {}
         }
     }
 
@@ -276,8 +323,12 @@ export class ServiceDashboard<Ctx extends BaseUIContext = BaseUIContext> {
             : line
     }
 
+    private phrase(en: string, ru: string): string {
+        return this.locale === 'ru' ? ru : en
+    }
+
     private buildText(): string {
-        const header = escapeHtml(`${UiUnicodeSymbols.gear} session: ${this.sessionId}`)
+        const header = escapeHtml(this.title || `${UiUnicodeSymbols.gear} session: ${this.sessionId}`)
         const sep = '━'.repeat(Math.min(header.length, this.maxWidth))
         const fixedPart = `${header}\n${sep}\n`
 
@@ -293,6 +344,15 @@ export class ServiceDashboard<Ctx extends BaseUIContext = BaseUIContext> {
                 remaining -= block.length
             }
         }
+        if (this.title) {
+            const stages = {
+                Queued: 'В очереди', Running: 'Выполняется', Finishing: 'Завершается', Done: 'Готово',
+                Failed: 'Ошибка', Interrupted: 'Связь прервана', Stopping: 'Останавливается',
+            }
+            const question = this.confirmStop ? this.phrase('Stop this run?', 'Остановить этот запуск?') + '\n' : ''
+            body = `${this.phrase(this.stage, stages[this.stage])}\n${question}${body}`
+        }
+        if (!this.showDetails) return fixedPart + body
 
         // Log block: render newest-last; head-truncate until everything fits.
         // Display-only truncation; `this.logEntries` retains everything for
@@ -325,27 +385,39 @@ export class ServiceDashboard<Ctx extends BaseUIContext = BaseUIContext> {
     }
 
     private buildButtons(): IMarkupButton[] {
+        if (this.title && this.stage === 'Stopping') return []
+        if (this.title && this.confirmStop) return [
+            { text: this.phrase('Stop this run', 'Остановить запуск'), type: 'aux', data: `${DASHBOARD_CB_PREFIX}confirm_stop` },
+            { text: this.phrase('Keep running', 'Продолжить'), type: 'aux', data: `${DASHBOARD_CB_PREFIX}cancel_stop` },
+        ]
         // Ctrl buttons — type 'value' → separate row group
         const ctrlButtons: IMarkupButton[] = [
             {
-                text: `${UiUnicodeSymbols.pending} Pause`,
+                text: `${UiUnicodeSymbols.pending} ${this.phrase('Pause', 'Пауза')}`,
                 type: 'value' as const,
                 data: `${DASHBOARD_CB_PREFIX}pause`,
             },
             {
-                text: `${UiUnicodeSymbols.cross} Stop`,
+                text: `${UiUnicodeSymbols.cross} ${this.phrase('Stop', 'Остановить')}`,
                 type: 'value' as const,
                 data: `${DASHBOARD_CB_PREFIX}stop`,
             },
         ]
 
         // Intercom buttons — type 'aux' → separate row group
-        const intercomButtons: IMarkupButton[] = this.intercomActions.map(action => ({
-            text: `${action.icon ?? UiUnicodeSymbols.hammer} ${action.label}`,
-            type: 'aux' as const,
-            data: `${DASHBOARD_CB_PREFIX}intercom_${action.id}`,
-        }))
+        const intercomButtons: IMarkupButton[] = this.intercomActions.map(action => {
+            const icon = action.icon?.trim()
+            return {
+                text: icon && icon !== 'undefined' ? `${icon} ${action.label}` : action.label,
+                type: 'aux' as const,
+                data: `${DASHBOARD_CB_PREFIX}intercom_${action.id}`,
+            }
+        })
 
-        return [...ctrlButtons, ...intercomButtons]
+        const details = this.title ? [{
+            type: 'aux' as const, text: this.showDetails ? this.phrase('Hide details', 'Скрыть детали') : this.phrase('Details', 'Детали'),
+            data: `${DASHBOARD_CB_PREFIX}details`,
+        }] : []
+        return [...ctrlButtons, ...intercomButtons, ...details]
     }
 }

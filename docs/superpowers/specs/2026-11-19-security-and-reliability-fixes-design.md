@@ -1,4 +1,4 @@
-# Project 0 — review fixes in code that stays
+# Security and Reliability Fixes Design
 
 Status: draft for review, 2026-11-19. Parent: [`2026-11-19-cmd-hub-v2-overview-design.md`](2026-11-19-cmd-hub-v2-overview-design.md) §10.
 
@@ -6,7 +6,7 @@ Status: draft for review, 2026-11-19. Parent: [`2026-11-19-cmd-hub-v2-overview-d
 
 Fix the verified findings of the 2026-11-18 review in code that survives v2. Every fix lands with a regression test that fails before the fix.
 
-**Out of scope** (replaced in project 1, not patched): web UI login/sessions/invite routes, Telegram auth gate and join requests, the invite command and invitation-link storage.
+**Out of scope** (replaced in Identity and Access, not patched): web UI login/sessions/invite routes, Telegram auth gate and join requests, the invite command and invitation-link storage.
 
 **Must not be removed** in the dependency/dead-code cleanup: anything exported from a package's public `index.ts`, notably `OPQBuilder` and `Sequalizer` in `@cmd-hub/common` — they are public API.
 

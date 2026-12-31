@@ -17,11 +17,16 @@ else
     TS_PROTO_PATH="$(pwd)/node_modules/.bin/protoc-gen-ts_proto"
 fi
 
+PROTOC_PATH="${CMD_HUB_PROTOC:-$PROTOC_PATH}"
+if [ "$#" -eq 0 ]; then
+    set -- "$PROTO_DIR"/*.proto
+fi
+
 "$PROTOC_PATH" \
     --plugin=protoc-gen-ts_proto="$TS_PROTO_PATH" \
     --ts_proto_out="$OUT_DIR" \
     --ts_proto_opt=esModuleInterop=true,outputServices=grpc-js,useOptionals=messages \
     --proto_path="$PROTO_DIR" \
-    "$PROTO_DIR"/*.proto
+    "$@"
 
 echo "Generated TypeScript bindings in $OUT_DIR"

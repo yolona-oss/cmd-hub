@@ -35,6 +35,7 @@ import {
     hubToNodeCredentials,
     HUB_TO_NODE_CHANNEL_OPTIONS,
 } from '@cmd-hub/transport'
+import { CAP_CommandCatalog } from '../capabilities'
 
 export interface GrpcServerMiddlewareOptions {
     /** Test-only flag: use ServerCredentials.createInsecure() instead of mTLS. */
@@ -85,7 +86,8 @@ export class GrpcServerMiddleware implements IAppMiddleware, ConfigContributor {
         }
 
         const registry = new CmdNodeRegistry({ tokens: new InternalTokenVerifier(), repo: nodeRepo })
-        const aggregator = new ManifestAggregator()
+        const catalog = app.get(CAP_CommandCatalog)
+        const aggregator = new ManifestAggregator(catalog?.admission.bind(catalog))
         const metrics = new MetricStore()
         const fileService = new FileService(fileBackend)
         // Fingerprint each node registered with; the hub pins it when dialing back.
