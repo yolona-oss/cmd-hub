@@ -19,6 +19,10 @@ export interface PoolMember {
     eligibleUIs?: ReadonlySet<string>
 }
 
+export function eligibleForUI(member: PoolMember, uiName: string): boolean {
+    return !member.eligibleUIs || member.eligibleUIs.has(uiName)
+}
+
 export type PoolJoinResult =
     | { ok: true }
     | { ok: false; reason: string }
@@ -98,7 +102,7 @@ export class CommandPool {
     }
 
     hasProvider(name: string, uiName: string): boolean {
-        return this.members(name).some(m => !m.eligibleUIs || m.eligibleUIs.has(uiName))
+        return this.members(name).some(m => eligibleForUI(m, uiName))
     }
 
     /** Round-robin over providers matching the optional node and UI. */
@@ -106,7 +110,7 @@ export class CommandPool {
         const entry = this.pools.get(name)
         if (!entry || entry.members.length === 0) return null
         const eligible = entry.members.filter(m => !opts?.excluded?.has(m.nodeId)
-            && (opts?.uiName === undefined || !m.eligibleUIs || m.eligibleUIs.has(opts.uiName)))
+            && (opts?.uiName === undefined || eligibleForUI(m, opts.uiName)))
         if (eligible.length === 0) return null
         if (opts?.nodeId) return eligible.find(m => m.nodeId === opts.nodeId) ?? null
         const pick = eligible[entry.rrIndex % eligible.length]

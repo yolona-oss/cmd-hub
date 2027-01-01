@@ -11,7 +11,7 @@ Give the hub master auditable Telegram controls for account, billing, and node a
 - `packages/core/src/ui/command-processor/dispatcher.ts` enforces roles on invocation. Administrative mutations must also resolve current privileges before writing.
 - `plugins/ui/telegram/src/telegram-ui.ts` builds the private menu and generated forms. Additional administration screens should use the existing typed command route and review step.
 - `packages/common/src/types/node-record.ts` and `packages/transport/src/registry/cmd-node-registry.ts` represent node registration and live state. The provisioning CLI already approves nodes. Telegram approval should use the same domain rules, regardless of entry point.
-- `docs/superpowers/specs/2026-12-29-identity-and-access-design.md` tracks the deferred command, node, and hub availability overview.
+- `docs/superpowers/specs/2026-12-29-identity-and-access-design.md` describes the command catalog and access boundaries for the availability overview.
 
 ## Decisions for approval
 
@@ -63,3 +63,11 @@ Unexpected command and Telegram handling failures display a short reference also
 Billing and settlement commands now register separately. OperatorTools owns authorization, confirmation expiry, actor and UI binding, and the audit transaction. The refund preview identifies renewals and explains whether approval will revoke the term.
 
 Statement approval looks up the requested operator and period directly. The recent earnings view still returns at most 24 periods. A MongoDB regression test creates 25 periods, checks ownership and approves the oldest draft exactly once.
+
+## Availability pages, 2027-01-01
+
+The [availability command](../../telegram-flows.md#checking-availability) returns a single bounded page. The bare command remains the first-page entry point after rollback. Telegram limits the report to private chats. Authorization runs before reading the registry and again before replying after any configured hub probes.
+
+The report shares registry state, command allowlist and interface eligibility checks with dispatch. It also compares advertised commands with admitted pool members to explain catalog mismatches. It reads the pool without advancing round-robin selection. Each page reflects current data.
+
+The [operator tests](../../../packages/core/src/cmdhub/__tests__/operator-tools.test.ts) exercise the typed dispatcher with a simulated Telegram context. They reach 61 nodes and 52 providers of one command across pages, cover empty and unavailable commands, compare provider selection, revoke access between requests and during a probe, and simulate reachability failures. Live Telegram client verification remains open.

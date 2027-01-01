@@ -50,6 +50,7 @@ import { accessConfig, CAP_OperatorAccess, resolveAccessPrincipal, type AccessRe
 import { CAP_OperatorNodes, operatorSettlementSchema } from '../middleware/node-federation-middleware'
 import { managedSessionFactory } from './managed-sessions'
 import { OperatorStatementsService } from './operator-statements-service'
+import { nodeCommandBlock } from './node-eligibility'
 import { OperatorTools } from './operator-tools'
 import { CmdDispatcher, type DispatcherRepos } from '../ui/command-processor/dispatcher'
 import { RemoteCmdInvoker, type DashboardSession } from '../ui/command-processor/remote-invoker'
@@ -211,7 +212,7 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
                 isNodeActive: nodeRecords
                     ? async (nodeId, command) => {
                         const node = await nodeRecords.findById(nodeId)
-                        return node?.state === 'ACTIVE' && (node.allowedCommands?.includes(command) ?? true)
+                        return !nodeCommandBlock(node, command)
                     }
                     : undefined,
             })
