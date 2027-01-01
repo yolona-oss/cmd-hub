@@ -1,4 +1,4 @@
-export const COMMON_VERSION = '0.0.1'
+export const COMMON_VERSION = '2.0.0-rc.1'
 
 export * from './command'
 export * from './types'

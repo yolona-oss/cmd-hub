@@ -1,24 +1,18 @@
 # cmd-hub
 
-**A distributed command-framework for bots.** One gateway hosts UI plugins; N execution nodes connect over gRPC + mTLS and expose commands to every UI. Hotplug new commands at runtime by standing up a new node — no gateway restart.
+cmd-hub runs bot commands across a hub and connected execution nodes. The hub owns the command catalog, checks access and serves UI plugins. Nodes advertise commands and execute eligible requests over gRPC with mTLS.
 
-## Hello, world in 10 lines
+## Try the v2 candidate
 
-Provision a node with the hub operator, then:
+Use Node.js 24 and pnpm 10.33.0 from a checkout. This local smoke test starts a hub, a node and a temporary MongoDB instance. It uses simulated Telegram updates and needs no bot token.
 
-```bash
-pnpm dlx create-cmd-node my-node
-cd my-node
-pnpm install
-pnpm run build
-
-export NODE_ID=...           # from `cmd-hub node-add <name> --auto-activate`
-export NODE_TOKEN=...
-export HUB_ADDRESS=localhost:50051
-node build/src/index.js
+```fish
+pnpm install --frozen-lockfile
+pnpm --filter @cmd-hub/telegram-example... run build
+pnpm --filter @cmd-hub/telegram-example run smoke --suite telegram-release
 ```
 
-Your new `/echo` command is now live in every UI plugin the hub hosts.
+See the [SDK guide](docs/sdk.md) to check the seven installable packages, the [v2 release notes](docs/v2-release-notes.md) for compatibility changes and the [migration runbook](docs/identity-migration.md) before upgrading an existing deployment.
 
 ## Architecture
 
@@ -55,7 +49,7 @@ See [`AGENTS.md`](AGENTS.md) and [`docs/roadmap.md`](docs/roadmap.md) for repo l
 ```
 packages/
   common/      Shared primitives: Application, Phase, capabilities, decorators.
-  core/        Hub-side: CmdHubApp, dispatcher, command processor, built-ins, CLI.
+  core/        CmdHubApp, dispatcher, command processor and built-ins.
   transport/   gRPC bindings, ManifestAggregator, CommandPool, FileService.
   node/        Node-side: CmdNodeApp, HubClient, InvokeServer.
 
@@ -69,7 +63,7 @@ examples/
   telegram/       Telegram starter with hub, node, sample services, and smoke scenarios.
 
 docs/
-  deploy/README.md  First-run sequence for docker-compose, scale/kill checks.
+  sdk.md          Installation and release verification.
   roadmap.md        v2 commitments (external PKI, CSFLE, S3, metric-aware routing).
 ```
 
@@ -79,33 +73,15 @@ Start the [Telegram example](examples/telegram/README.md) to try the hub, node, 
 
 ## Getting started (plugin author)
 
-See [`packages/cmd-node/README.md`](packages/cmd-node/README.md) for the plugin author API. Short version: `pnpm dlx create-cmd-node`, implement your `InvokeExecutor`, run.
-
-## Getting started (UI plugin author)
-
-See [`packages/core/README.md`](packages/core/README.md) for the framework API. Implement `IHubUIPlugin`, call `dispatcher.handle(...)` on incoming commands, render events back to your users.
+Use the [typed command example](docs/sdk.md#write-a-command) and the [Telegram hub composition](examples/telegram/src/hub/app.ts) to connect commands and UI plugins. The [core package overview](packages/core/README.md) lists the available SDK components.
 
 ## Running the tests
 
-```bash
-# per-package tests (fast)
-pnpm --filter @cmd-hub/core test
-pnpm --filter cmd-node test
-
-# end-to-end against a docker-compose stack (slow; requires the stack up)
-pnpm run test:e2e
+```fish
+pnpm run build
+pnpm run test
+pnpm run check:sdk
 ```
-
-## Status
-
-**v1.0.0** — framework is functionally complete, with 150+ tests covering the
-full gRPC + Mongo + FileService stack plus a golden scraper regression. The
-reference compose stack uses `createInsecure()` gRPC; flip to mTLS before
-exposing the gateway port beyond a private network.
-
-v2 commitments tracked in [`docs/roadmap.md`](docs/roadmap.md): external PKI,
-client-side encryption for user secrets, S3 file backend, metric-aware
-routing, rate-limiting on `/upload`, multi-gateway HA.
 
 ## License
 

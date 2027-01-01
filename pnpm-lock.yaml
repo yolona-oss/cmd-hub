@@ -302,6 +302,9 @@ importers:
       '@cmd-hub/common':
         specifier: workspace:*
         version: link:../../../packages/common
+      '@types/express':
+        specifier: ^5.0.0
+        version: 5.0.6
       express:
         specifier: ^5.0.1
         version: 5.3.0
@@ -315,9 +318,6 @@ importers:
       '@cmd-hub/transport':
         specifier: workspace:*
         version: link:../../../packages/transport
-      '@types/express':
-        specifier: ^5.0.0
-        version: 5.0.6
       '@types/jest':
         specifier: ^30.0.0
         version: 30.0.0

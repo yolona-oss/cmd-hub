@@ -191,3 +191,14 @@ Built as role-gated commands running through builder v2.
 The workspace build and all 562 tests passed with dependency checks. The local Telegram smoke suite passed file transport, basic routing, Report Bot, billing, operator administration and federation. These checks used simulated payment and payout providers. Live provider integration remains unverified.
 
 The [billing update](2026-12-30-billing-and-credits-design.md#renewal-recovery-and-refunds-2027-01-01) covers checkout recovery, access after refund approval and deployment limits. See the [operator update](2026-12-30-administration-and-operator-tools-design.md#statement-review-and-command-registration-2027-01-01) for historical statement approval and the [Telegram update](2026-12-29-telegram-workflows-design.md#implementation-update-2027-01-01) for guided forms and delivery. Web session state now lives in `web-sessions.ts`. Remote provider selection and session preparation remain separate from stream cleanup, and the dashboard decoder lives in `dashboard/proto-to-dashboard-event.ts`.
+
+## SDK packaging verification, 2027-01-01
+
+The [SDK guide](../../sdk.md) and [release notes](../../v2-release-notes.md) describe seven local candidate packages based on `dev` at `4e9dc92`. Both CLI packages and the private Telegram example remain outside the release. The proposed version is `2.0.0-rc.1` under `next`.
+
+- The first inventory found obsolete invitation and callback modules left by incremental builds. The verifier now rebuilds cleanly and compares archive entries with tracked sources. Packed dependencies resolve to exact candidate versions. The web page, generated gRPC bindings and public declarations were present.
+- Node 24.24.0 and pnpm 10.33.0 installed the archives outside the workspace with hoisting disabled. Strict TypeScript compilation and the local Telegram release scenario passed with a hub, node and temporary MongoDB replica set. A separate consumer compiled and loaded the guide's command with TypeScript 5.9.3 and Node 24 declarations.
+- Six deliberately damaged web archives were rejected for missing types, a missing browser page, a missing entry point, an extra environment file, a private key marker or an inconsistent internal version. A temporary loopback registry served all seven local archives to exercise the published consumer path without overrides.
+- The workspace build, 638 tests, package coverage thresholds, dependency checks and all nine local smoke checks passed. There was no live Telegram or payment test in this step.
+
+**Open release decisions.** The npm client had no authenticated owner and anonymous lookups for the seven package names returned HTTP 404. Confirm control of the scope, package visibility, version and tag before publication. No registry changes were made. Run the published consumer check again against the intended registry after separate publication approval and before stable promotion.

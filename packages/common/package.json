@@ -1,8 +1,18 @@
 {
     "name": "@cmd-hub/common",
-    "version": "0.0.1",
+    "version": "2.0.0-rc.1",
     "main": "./build/src/index.js",
     "types": "./build/src/index.d.ts",
+    "files": [
+        "build/src/**/*.js",
+        "build/src/**/*.d.ts",
+        "!build/src/**/__tests__/**",
+        "!build/src/**/__mocks__/**",
+        "!build/src/**/__fixtures__/**"
+    ],
+    "publishConfig": {
+        "tag": "next"
+    },
     "scripts": {
         "build": "tsc --build --pretty",
         "clean": "rm -rf build",
@@ -27,5 +37,17 @@
         "socks-proxy-agent": "^10.0.0",
         "ts-jest": "^29.4.9",
         "typescript": "^5.7.3"
+    },
+    "peerDependencies": {
+        "https-proxy-agent": "^9.0.0",
+        "socks-proxy-agent": "^10.0.0"
+    },
+    "peerDependenciesMeta": {
+        "https-proxy-agent": {
+            "optional": true
+        },
+        "socks-proxy-agent": {
+            "optional": true
+        }
     }
 }
