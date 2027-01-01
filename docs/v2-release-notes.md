@@ -1,6 +1,14 @@
-# cmd-hub v2 release candidate
+# cmd-hub v2 release candidates
 
-**Proposed version** `2.0.0-rc.1` for the seven [SDK packages](sdk.md). The proposed npm tag is `next`. This candidate has been tested from local tarballs. npm ownership, publication and stable promotion are pending.
+## 2.0.0-rc.2
+
+All seven [SDK packages](sdk.md) now include a README with installation steps and a runnable example. The archive check verifies that each README names its package. The SDK versions and internal dependency pins advance together. Command behavior, wire formats and storage schemas are unchanged from `2.0.0-rc.1`.
+
+Use the [local package check](sdk.md#try-the-packages-from-a-checkout) before publication. After publication under `next`, pin each SDK package you use to the same candidate version.
+
+## 2.0.0-rc.1
+
+The first candidate passed isolated installation checks from both local tarballs and the public registry. At first publication npm assigned both `next` and `latest` to this pre-release. A stable release still requires separate approval.
 
 ## What changes for applications
 
@@ -22,4 +30,4 @@
 - The Telegram walkthrough used simulated input. Live bot and client behavior still need verification.
 - [Provider reconciliation](superpowers/specs/2026-12-30-billing-and-credits-design.md) includes simulated Stars and merchant events. Payout sandbox evidence covers outgoing transfers only. Verify each enabled operation against its intended test environment, including callback delivery, replay, refunds and ambiguous settlements. Keep unverified integrations disabled.
 - The [rollback timing](superpowers/specs/2026-12-29-identity-and-access-design.md#migration-rehearsal-2027-01-01) used synthetic data. Each deployment needs a timed restore with its own backup, matching v1 build and configuration. On failure, stop writers and reconcile post-backup transactions before reopening.
-- Merging the packaging PR does not publish or deploy anything. Verify the npm owner and candidate versions, obtain publication approval, then test the published artifacts in a fresh consumer before any stable promotion.
+- Before stable promotion, verify the registry tags and repeat the [isolated consumer checks](sdk.md#release-verification) with the final package versions.

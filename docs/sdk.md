@@ -1,6 +1,6 @@
 # Install and verify the cmd-hub SDK
 
-The v2 candidate uses Node.js 24, pnpm 10.33.0 and TypeScript 5.9. The seven packages ship CommonJS entry points and TypeScript declarations. The candidate version is `2.0.0-rc.1` with proposed npm tag `next`. Publication is pending. See the [release notes](v2-release-notes.md) before upgrading.
+The seven SDK packages ship CommonJS entry points and TypeScript declarations. Use Node.js 24, pnpm 10.33.0 and TypeScript 5.9. [Install from npm](#install-from-npm) or verify the `2.0.0-rc.2` candidate from a checkout. See the [release notes](v2-release-notes.md) before upgrading.
 
 ## Try the packages from a checkout
 
@@ -11,32 +11,32 @@ pnpm install --frozen-lockfile
 pnpm run check:sdk
 ```
 
-The check cleans the seven SDK build directories and rebuilds them. Avoid running it alongside another build. It packs with pnpm, compares each archive with tracked sources and checks package versions, dependencies, public entry points and declarations. The transport package needs both generated gRPC bindings. The web package needs its HTML page. Unexpected files, stale output and common embedded credential patterns fail the check. Review the release diff for sensitive material as well.
+The check cleans the seven SDK build directories and rebuilds them. Avoid running it alongside another build. It packs with pnpm, compares each archive with tracked sources and checks package versions, dependencies, public entry points and declarations. Each archive must include a root README that names the package. The transport package needs both generated gRPC bindings. The web package needs its HTML page. Unexpected files, stale output and common embedded credential patterns fail the check. Review the release diff for sensitive material as well.
 
 The check installs the archives in a temporary project outside the workspace. It redirects internal dependencies to the same tarballs after verifying their packed versions. It disables hoisting, compiles the Telegram example with strict declaration checks and runs the `telegram-release` scenario against a local hub, node and MongoDB replica set. The test uses simulated Telegram input. It exercises typed dispatch, permissions, pagination and concurrent service sessions.
 
 Successful runs print a new `.local/sdk-*` directory containing only the seven verified archives. Keep that exact set together. The check needs temporary loopback ports. On a cold machine pnpm and MongoDB may download dependencies and a database binary. With populated caches, `pnpm run check:sdk --offline` uses pnpm's offline mode. MongoDB maintains a separate binary cache.
 
-## Install after publication
+## Install from npm
 
-Install the same version across components. Choose packages according to which processes you build.
+Install the same version across components. Follow the links for individual package examples.
 
 | Package | Use |
 | --- | --- |
-| `@cmd-hub/common` | Command decorators, service contracts, capabilities and shared utilities |
-| `@cmd-hub/transport` | gRPC bindings, mTLS, discovery and file transfer |
-| `@cmd-hub/node` | Command registration and execution |
-| `@cmd-hub/core` | Hub, catalog, access policy, dispatcher and billing integration |
-| `@cmd-hub/storage-mongo` | Accounts, saved sessions, GridFS and optional billing ledger |
-| `@cmd-hub/ui-telegram` | Telegram bot, guided workflows and payment integration |
-| `@cmd-hub/ui-web` | Browser UI and Telegram-backed sign-in |
+| [`@cmd-hub/common`](../packages/common/README.md) | Command decorators, service contracts, capabilities and shared utilities |
+| [`@cmd-hub/transport`](../packages/transport/README.md) | gRPC bindings, mTLS, discovery and file transfer |
+| [`@cmd-hub/node`](../packages/node/README.md) | Command registration and execution |
+| [`@cmd-hub/core`](../packages/core/README.md) | Hub, catalog, access policy, dispatcher and billing integration |
+| [`@cmd-hub/storage-mongo`](../plugins/storage/mongo/README.md) | Accounts, saved sessions, GridFS and optional billing ledger |
+| [`@cmd-hub/ui-telegram`](../plugins/ui/telegram/README.md) | Telegram bot, guided workflows and payment integration |
+| [`@cmd-hub/ui-web`](../plugins/ui/web/README.md) | Browser UI and Telegram-backed sign-in |
 
-For an application with a hub, node and both UIs, start in an empty project directory after the candidate is published.
+For an application with a hub, node and both UIs, start in an empty project directory. The example resolves the `next` tag once and pins every component to that version. To select a specific candidate after publication, replace the `set` line with `set -l sdk_version 2.0.0-rc.2`.
 
 ```fish
 pnpm init
-set -l version 2.0.0-rc.1
-pnpm add --save-exact @cmd-hub/common@$version @cmd-hub/transport@$version @cmd-hub/core@$version @cmd-hub/node@$version @cmd-hub/storage-mongo@$version @cmd-hub/ui-telegram@$version @cmd-hub/ui-web@$version reflect-metadata@0.2 zod@3
+set -l sdk_version (pnpm view @cmd-hub/common@next version)
+pnpm add --save-exact @cmd-hub/common@$sdk_version @cmd-hub/transport@$sdk_version @cmd-hub/core@$sdk_version @cmd-hub/node@$sdk_version @cmd-hub/storage-mongo@$sdk_version @cmd-hub/ui-telegram@$sdk_version @cmd-hub/ui-web@$sdk_version reflect-metadata@0.2 zod@3
 pnpm add -D typescript@5.9 @types/node@24
 ```
 
