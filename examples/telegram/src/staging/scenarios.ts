@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { FileHandle } from '@cmd-hub/common'
+import type { FileHandle, IHandleResult } from '@cmd-hub/common'
 import { CAP_BillingLedger, CAP_FileBackend, CAP_ManagerRepo, CAP_ServiceStore, DEFAULT_ACCOUNT_SESSION_NAME, DEFAULT_SESSION_EXPIRITY_MS, CAP_OperatorApplications, CAP_OperatorStatements, CAP_StorageConnection, accountPrincipalKey, requireCap } from '@cmd-hub/common'
 import { BillingPaymentIntake, CAP_OperatorAutoPayout, TestPaymentProvider, type CmdHubApp, type CommandCatalogOptions, type RemoteInvokeResult } from '@cmd-hub/core'
 import type { CmdRegistrable } from '@cmd-hub/node'
@@ -23,6 +23,7 @@ export interface StagingSuite {
         output(): string
         setBillingTime(time: Date): void
         nextFile(): Promise<{ handle: FileHandle; bytes: Buffer }>
+        typeCommand(text: string, managerId: string): Promise<IHandleResult>
         invoke(command: string, args: Record<string, string>, files?: ReadonlyMap<string, FileHandle>, managerId?: string): Promise<RemoteInvokeResult>
     }): Promise<void>
 }
@@ -337,8 +338,66 @@ const reportBot: StagingSuite = {
     },
 }
 
+const telegramRelease: StagingSuite = {
+    reportBot: true,
+    commandCatalog: applicationProfile.commandCatalog,
+    commands: [
+        ...commands, ...telegramWorkflows.commands,
+        // Force pagination with ordinary eligible commands on a single local node.
+        ...Array.from({ length: 10 }, (_, index) => CmdOneShot({
+            name: 'release_probe_' + index, description: 'Release pagination fixture',
+            compatibilityId: 'staging.release.probe.' + index, version: '1.0.0',
+            async invokable(ctx) { ctx.emit({ kind: 'message', text: 'Ready' }) },
+        })),
+    ],
+    async smoke({ hub, managerId, output, typeCommand, invoke }) {
+        assert.ok(managerId)
+        const member = await requireCap(hub, CAP_ManagerRepo).signupWithTelegram({
+            externalId: '12346', name: 'Regular tester', locale: 'ru',
+        })
+        for (const [id, name] of [[managerId, 'Ada'], [member.id, 'Анна']]) {
+            const greeting = await typeCommand('/greet name=' + name + ' style=Formal', id)
+            assert.ok(greeting.success, greeting.markup.text)
+            assert.ok((greeting.markup.text + output()).includes('Good day, ' + name))
+        }
+        const start = output().length
+        for (const command of ['/admin_availability 2', '/admin_prepare ban ' + managerId]) {
+            const denied = await typeCommand(command, member.id)
+            assert.equal(denied.success, false)
+        }
+        assert.doesNotMatch(output().slice(start), /Availability|admin_confirm|release_probe/)
+        assert.equal((await requireCap(hub, CAP_ManagerRepo).findById(managerId))?.status, 'active')
+        const page = async (number: number) => {
+            const offset = output().length
+            const result = await typeCommand('/admin_availability ' + number, managerId)
+            assert.ok(result.success, result.markup.text)
+            return output().slice(offset)
+        }
+        const first = await page(1)
+        const second = await page(2)
+        assert.match(first, /Next \/admin_availability 2/)
+        assert.match(second, /Previous \/admin_availability 1/)
+        const probes = (first + second).match(/\/release_probe_\d+/g) ?? []
+        assert.deepEqual(probes.sort(), Array.from({ length: 10 }, (_, i) => '/release_probe_' + i))
+        assert.equal(await page(999), first)
+
+        const results = await Promise.all([managerId, member.id].map(id =>
+            invoke('counter', { 'args/steps': '3' }, undefined, id)))
+        for (const result of results) assert.ok(result.success, result.markup.text)
+        for (const userId of ['12345', '12346']) {
+            const { sessionLayer } = await requireCap(hub, CAP_ServiceStore).load({
+                userId, serviceName: 'counter', desiredSessionId: DEFAULT_ACCOUNT_SESSION_NAME,
+                incrementalExpirity: true, defaultExpirityMs: DEFAULT_SESSION_EXPIRITY_MS,
+            })
+            assert.deepEqual(sessionLayer.data.state, { count: 3 })
+        }
+        console.log('Telegram release smoke passed: typed dispatch, role checks, pagination and concurrent counters.')
+    },
+}
+
 const builtins = new Map<string, StagingSuite>([
     ['telegram-workflows', telegramWorkflows],
+    ['telegram-release', telegramRelease],
     ['basic', basic],
     ['report-bot', reportBot],
     ['billing-and-credits', billing],
