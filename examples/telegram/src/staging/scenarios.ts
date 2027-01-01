@@ -9,6 +9,7 @@ import { narrowToMongo } from '@cmd-hub/storage-mongo'
 import { applicationProfile } from '../hub/catalog'
 import { commands } from '../node/commands'
 import { telegramWorkflows } from './telegram-workflows'
+import { fundOperatorRun, verifyProviders } from './provider-reconciliation'
 import { BaseCommandService, CmdOneShot, CmdService, CmdServiceData, GlobalServiceArgs, GlobalServiceIntercom } from '@cmd-hub/common'
 
 export interface StagingSuite {
@@ -213,23 +214,19 @@ const federation: StagingSuite = {
         await confirm('admin_prepare', { action: 'operator-approve', target: candidate.id })
         assert.equal((await applications.pending()).length, 0)
 
-        const provider = new TestPaymentProvider()
-        const intake = new BillingPaymentIntake(ledger, provider)
         const runPaid = async (id: string, day: string) => {
             const start = new Date(`${day}T00:00:00Z`)
             setBillingTime(start)
-            const checkout = await intake.openPurchase({
-                id, accountId, provider: provider.id, amount: { units: 400_000, currency: 'RUB' }, credits: 2,
-            })
-            assert.ok(checkout.paymentId)
-            provider.markPaid(checkout.paymentId)
-            assert.equal(await intake.reconcile(checkout.paymentId), 'fulfilled')
+            await fundOperatorRun(ledger, accountId, id)
+            assert.deepEqual(await ledger.periodRevenue(start, new Date(start.getTime() + 1)), [
+                { currency: 'RUB', netMinorUnits: '300000' }, { currency: 'XTR', netMinorUnits: '1000' },
+            ])
             assert.equal((await invoke('federation_probe', {})).success, true)
             assert.equal(await ledger.balance(accountId), 0)
             assert.deepEqual(await ledger.servedCredits(start, new Date(start.getTime() + 1)), [
                 { nodeId: node.nodeId, operatorManagerId: owner.id, credits: 2 },
             ])
-            await confirm('admin_period', { day, fees: 'RUB=0' })
+            await confirm('admin_period', { day, rates: 'XTR=100/1', fees: 'RUB=0,XTR=0' })
         }
         await runPaid('federation-period-fixture', '2025-01-15')
         const store = requireCap(hub, CAP_OperatorStatements)
@@ -401,6 +398,7 @@ const builtins = new Map<string, StagingSuite>([
     ['basic', basic],
     ['report-bot', reportBot],
     ['billing-and-credits', billing],
+    ['provider-reconciliation', { ...billing, smoke: verifyProviders }],
     ['node-federation', federation],
 ])
 

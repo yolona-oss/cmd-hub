@@ -69,4 +69,4 @@ The staging preset uses a fake provider that reports pending once and paid on re
 
 ### End-to-end settlement check
 
-The Node Federation smoke opens and reconciles a simulated purchase through the payment intake, spends the purchased credits through the hub dispatcher and a local gRPC node, and verifies capture attribution to the node owner. It then closes the period and checks the operator statement and payout. The scenario runs this chain for manual payout and for an automatic payout whose simulated provider reports pending before confirming payment.
+The Node Federation smoke reconciles simulated YooKassa and Stars purchases and a partial merchant refund, spends the purchased credits through the hub dispatcher and a local gRPC node, and verifies capture attribution to the node owner. It then closes the period and checks the operator statement and payout. The scenario runs this chain for manual payout and for an automatic payout whose simulated provider reports pending before confirming payment.

@@ -130,3 +130,37 @@ it('keeps an uncertain refund open and accepts a later provider confirmation fro
     await reconcile(ctx)
     expect(reportStarsRefund).toHaveBeenCalledWith(accountId, 'charge', 12, 'extra')
 })
+
+it.each(['automatic', 'review'] as const)('reconciles delayed Stars receipts and a refused refund in %s mode', async mode => {
+    const accountId = 'account:delayed'
+    const source = { type: 'user', transaction_type: 'invoice_payment', invoice_payload: 'prior', user: { id: 8 } }
+    const incoming = { id: 'extra', amount: 12, source }
+    const outgoing = { id: 'extra', amount: -12, receiver: source }
+    const command = jest.fn()
+    const callApi = jest.fn()
+    const bot = { command, action: jest.fn(), on: jest.fn(), telegram: { callApi } } as unknown as Telegraf<TgContext>
+    let closed = false
+    const reportStarsRefund = jest.fn(async () => { closed = true })
+    const claimExcessRefund = jest.fn().mockResolvedValueOnce(true).mockResolvedValue(false)
+    const ledger = {
+        pendingPurchase: jest.fn(), pendingRenewal: async () => closed ? undefined : {
+            accountId, provider: 'telegram-stars', amount: { currency: 'XTR', units: 12 },
+        },
+        fulfillRenewal: jest.fn(async () => 'excess'), reportStarsRefund, claimExcessRefund,
+    } as unknown as BillingLedger
+    setupTelegramBilling(bot, ledger, {}, async () => ({ accountId, active: true }), mode)
+    const reconcile = command.mock.calls.find(([name]) => name === 'credits_reconcile')![1]
+    const ctx = { chat: { type: 'private' }, from: { id: 8 }, payload: '', reply: jest.fn() }
+    callApi.mockResolvedValueOnce({ transactions: [incoming, incoming] })
+    if (mode === 'automatic') callApi.mockResolvedValueOnce(false)
+    await reconcile(ctx)
+    expect(reportStarsRefund).not.toHaveBeenCalled()
+    expect(ledger.fulfillRenewal).toHaveBeenCalledTimes(2)
+    expect(callApi.mock.calls.filter(([name]) => name === 'refundStarPayment')).toHaveLength(mode === 'automatic' ? 1 : 0)
+    // An outgoing reversal in the same page must close the charge before replay.
+    callApi.mockResolvedValueOnce({ transactions: [incoming, outgoing] })
+    await reconcile(ctx)
+    expect(reportStarsRefund).toHaveBeenCalledWith(accountId, 'extra', 12, 'prior')
+    expect(ledger.fulfillRenewal).toHaveBeenCalledTimes(2)
+    expect(callApi.mock.calls.filter(([name]) => name === 'refundStarPayment')).toHaveLength(mode === 'automatic' ? 1 : 0)
+})
