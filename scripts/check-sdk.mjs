@@ -57,8 +57,7 @@ function checkArchive(pkg, filename) {
 
     // Match tracked sources so that missing generated bindings, old build files,
     // tests and local configuration all fail the same check.
-    const expected = ['package.json']
-    if (existsSync(join(root, pkg.dir, 'README.md'))) expected.push('README.md')
+    const expected = ['package.json', 'README.md']
     if (pkg.name === '@cmd-hub/ui-web') expected.push('build/src/public/index.html')
     const sources = output('git', ['ls-files', 'src'], join(root, pkg.dir)).split('\n')
     for (const file of sources) {
@@ -68,6 +67,8 @@ function checkArchive(pkg, filename) {
     }
     const files = output('tar', ['-tzf', filename]).split('\n')
     assert.deepEqual(files.sort(), expected.map(file => 'package/' + file).sort())
+    const readme = output('tar', ['-xOf', filename, 'package/README.md'])
+    assert(readme.includes(pkg.name), pkg.name + ' README must identify the package')
     const contents = execFileSync('tar', ['-xOzf', filename], { maxBuffer: 16 * 1024 * 1024, encoding: 'utf8' })
     const credential = /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\b\d{8,12}:[\w-]{33,}|mongodb(?:\+srv)?:\/\/[^\s/]+@|\bnpm_[a-zA-Z0-9]{36,}/
     assert(!credential.test(contents), 'Possible embedded credential in ' + pkg.name)
