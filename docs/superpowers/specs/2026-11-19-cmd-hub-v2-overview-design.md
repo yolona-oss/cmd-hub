@@ -208,3 +208,11 @@ The [SDK guide](../../sdk.md) and [release notes](../../v2-release-notes.md) des
 The `2.0.0-rc.2` candidate builds on `dev` at `e56a03e`. The workspace build, 638 tests, coverage thresholds, dependency checks and nine local smoke checks passed. The seven archives passed the isolated consumer check and offline npm publication dry runs. Comparing their contents with the npm-verified first release found only README and version changes. The Fish installation example also passed against the published `next` packages. Telegram and payment checks used local simulations.
 
 After review and separate publication approval, verify the published candidate in a clean consumer and check both distribution tags for each package. Stable promotion remains a separate decision.
+
+## SDK v2.0.0 release preparation, 2027-01-02
+
+[Release PR #17](https://github.com/yolona-oss/cmd-hub/pull/17) shipped as `2.0.0-rc.2`. The published consumer passed and both npm tags subsequently pointed to that candidate on all seven packages.
+
+The seven local `2.0.0` archives differ from the published candidate only in version references, publication tags and README instructions. The workspace build, 638 tests, coverage thresholds, dependency checks and nine simulated smoke scenarios passed. All seven npm dry runs, README examples, the isolated SDK consumer and the Fish installation from a temporary local registry passed.
+
+The maintainer waived live checks for SDK publication. The [release notes](../../v2-release-notes.md) retain the limits of Telegram, payment and migration testing. Public npm verification of `2.0.0` remains pending release review and publication approval.

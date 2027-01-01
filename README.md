@@ -1,8 +1,8 @@
-# cmd-hub
+# cmd-hub v2.0.0
 
 cmd-hub runs bot commands across a hub and connected execution nodes. The hub owns the command catalog, checks access and serves UI plugins. Nodes advertise commands and execute eligible requests over gRPC with mTLS.
 
-## Try the v2 candidate
+## Try it locally
 
 Use Node.js 24 and pnpm 10.33.0 from a checkout. This local smoke test starts a hub, a node and a temporary MongoDB instance. It uses simulated Telegram updates and needs no bot token.
 
@@ -12,7 +12,7 @@ pnpm --filter @cmd-hub/telegram-example... run build
 pnpm --filter @cmd-hub/telegram-example run smoke --suite telegram-release
 ```
 
-See the [SDK guide](docs/sdk.md) to check the seven installable packages, the [v2 release notes](docs/v2-release-notes.md) for compatibility changes and the [migration runbook](docs/identity-migration.md) before upgrading an existing deployment.
+See the [SDK guide](docs/sdk.md) to install the seven packages, the [v2.0.0 release notes](docs/v2-release-notes.md) for compatibility changes and the [migration runbook](docs/identity-migration.md) before upgrading an existing deployment.
 
 ## Architecture
 
@@ -42,7 +42,7 @@ See the [SDK guide](docs/sdk.md) to check the seven installable packages, the [v
 
 Two tiers: a **cmd-hub** process hosting UI plugins, and N **cmd-node** processes running commands. Every command declares `{name, compatibility_id, version}` in its manifest; the hub forms routing pools from compatible declarations and round-robins across peers.
 
-See [`AGENTS.md`](AGENTS.md) and [`docs/roadmap.md`](docs/roadmap.md) for repo layout and v2 commitments.
+See [`AGENTS.md`](AGENTS.md) for the repository layout and [`docs/roadmap.md`](docs/roadmap.md) for deferred work.
 
 ## Repository layout
 
@@ -64,7 +64,7 @@ examples/
 
 docs/
   sdk.md          Installation and release verification.
-  roadmap.md        v2 commitments (external PKI, CSFLE, S3, metric-aware routing).
+  roadmap.md        Deferred work (external PKI, CSFLE, S3, metric-aware routing).
 ```
 
 ## Getting started (operator)
