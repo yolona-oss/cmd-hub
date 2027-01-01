@@ -1,8 +1,10 @@
 # Upgrade v1 identities and rehearse rollback
 
+[Documentation](README.md) · [Release notes](releases/v2.0.0.md) · [Access policy](architecture/access.md)
+
 Use this runbook for each deployment before starting v2.0.0 on a v1 database. The [migration](../plugins/storage/mongo/src/migrations/0002-telegram-identity.ts) permanently removes web-only accounts, passwords and invitations. It performs multiple writes. Rolling back requires the original backup and matching v1 software and configuration.
 
-**Block cutover if either restore fails, ownership is unresolved, retained data differs or recovery exceeds the agreed downtime.** The [local rehearsal results](superpowers/specs/2026-12-29-identity-and-access-design.md#migration-rehearsal-2027-01-01) cover synthetic records only.
+**Block cutover if either restore fails, ownership is unresolved, retained data differs or recovery exceeds the agreed downtime.** The [local rehearsal results](releases/verification.md#migration-rehearsal) cover synthetic records only.
 
 ## Assign owners and freeze writes
 

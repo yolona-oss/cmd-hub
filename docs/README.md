@@ -1,29 +1,42 @@
 # cmd-hub documentation
 
-Operator-facing documentation for the cmd-hub federation framework.
+A **hub** accepts commands from Telegram or the web, checks permissions and chooses where to run them. A **node** executes commands and streams results back. Start with a local run or [install the SDK](sdk.md) in your own project.
 
-## Quick links
+## Run a local command
 
-- **[SDK installation and verification](./sdk.md)** — install components, declare a typed command and test packed or published versions.
-- **[v2.0.0 release notes](./v2.0.0-release-notes.md)** — compatibility changes, migration requirements and checks before deployment.
-- **[Identity and Access design](./superpowers/specs/2026-12-29-identity-and-access-design.md)** — account migration, Telegram web login, and command catalog setup.
-- **[Identity migration and rollback](./identity-migration.md)** — rehearse the v1 restore, classify accounts, verify the upgrade and recover after a failed cutover.
-- **[Telegram guided flows](./telegram-flows.md)** — configure custom screens, buttons, typed answers, and command launches.
-- **[Telegram Workflows implementation report](./telegram-workflows-report.md)** — comparison with the previous Telegram interface, verification, and remaining scope.
-- **[CLI reference](./cli.md)** — every `cmd-hub` subcommand (`ca-init`, `node-add`, `node-list`, `node-approve`, `node-remove`) with security notes.
-- **[Node deployment walkthrough](./node-deployment.md)** — full end-to-end procedure: build → CA → provision → wire config → run, plus a security model and vulnerability checklist.
-- **[Telegram example](../examples/telegram/README.md)** — runnable Telegram example and end-to-end smoke scenario.
-- **[Roadmap](./roadmap.md)** — items deferred past v1 (multi-gateway, S3 file backend, external PKI, etc.).
+Use Node.js 24 and pnpm 10.33.0. Run these commands from the repository root in Fish. The first run may download a MongoDB binary. The test needs free loopback ports and uses simulated Telegram updates.
 
-## Reading order for a new operator
+```fish
+pnpm install --frozen-lockfile
+pnpm --filter @cmd-hub/telegram-example... run build
+pnpm --filter @cmd-hub/telegram-example run smoke --suite telegram-release
+```
 
-1. [Telegram example](../examples/telegram/README.md) — run the local stack in Telegram
-2. [`cli.md`](./cli.md) — learn the operator surface
-3. [`node-deployment.md`](./node-deployment.md) — production-ready provisioning + security walkthrough
+Look for `Telegram release smoke passed`. The test sends typed commands through the dispatcher, checks a master's availability pages, denies a regular user administrative access and runs two independent counters. To interact with the app yourself, [start the example with a dedicated Telegram bot](../examples/telegram/README.md#start-the-application).
 
-## Reading order for a new contributor
+## Build with the SDK
 
-1. [`../AGENTS.md`](../AGENTS.md) — repo layout, build, and run commands
-2. [Command and message flow](../packages/core/docs/message-flow.md) — dispatch, service dashboards, Telegram replies, and cleanup
-3. [Package coverage](./package-coverage.md) — reproduce the CI reports and review package minimums
-4. [`./roadmap.md`](./roadmap.md) — what's deferred and where the seams live
+| I want to… | Start here |
+| --- | --- |
+| Pick packages and write a command | [SDK installation and first command](sdk.md) |
+| Add progress controls and resume a job | [Commands, arguments and service state](architecture/commands.md) |
+| Understand how the hub chooses a node | [Architecture](architecture/README.md) · [Catalog and access](architecture/access.md) |
+| Build a form, accept documents or save presets | [Telegram guided flows](telegram-flows.md) |
+| Sign in from a browser | [Web UI setup](../plugins/ui/web/README.md) |
+| Trace command execution and replies | [Command and message flow](architecture/message-flow.md) |
+
+## Operate a hub
+
+| Task | Guide |
+| --- | --- |
+| Upgrade an existing database | [Identity migration and rollback](identity-migration.md) |
+| Connect a worker using mutual TLS | [Node deployment](node-deployment.md) · [Provisioning CLI](reference/cli.md) |
+| Inspect routing or change an account | [Administration and availability](operations/administration.md) |
+| Charge for commands and reconcile payments | [Billing and credits](operations/billing.md) |
+| Assign operators, share session fields and settle earnings | [Node federation](operations/federation.md) |
+
+## Contribute and upgrade
+
+- [Contributor guide](contributing/README.md) · [Coverage thresholds](contributing/coverage.md) · [SDK publication](contributing/publishing.md)
+- [v2.0.0 release notes](releases/v2.0.0.md) · [Verification results and live testing limits](releases/verification.md)
+- [Roadmap](roadmap.md)
