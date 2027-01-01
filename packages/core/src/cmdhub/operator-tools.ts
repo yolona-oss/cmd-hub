@@ -1,3 +1,4 @@
+import { registerAvailability } from './operator-tools/availability'
 import { registerBillingCommands } from './operator-tools/billing-commands'
 import { registerSettlementCommands } from './operator-tools/settlement-commands'
 import { randomUUID } from 'node:crypto'
@@ -214,32 +215,7 @@ export class OperatorTools {
                     || 'No matching accounts.')
             },
         })
-        dispatcher.registerAdministrative({
-            command: { command: 'admin_availability', description: 'Check hub and command availability' },
-            invokable: async (_args, ctx, ui) => {
-                if (!await authorized(ctx, ui.ContextType())) return
-                const nodes = await this.deps.registry?.list() ?? []
-                const manifests = this.deps.manifests
-                const attached = new Set(manifests?.listManifests().map(manifest => manifest.nodeId))
-                const active = new Map(nodes.filter(node => node.state === 'ACTIVE').map(node => [node.nodeId, node]))
-                const lines = nodes.map(node => `${node.nodeName} · ${node.nodeId} · ${node.state} · ${attached.has(node.nodeId) ? 'connected' : 'offline'}`)
-                const commands = new Set([...manifests?.listCommandNames() ?? [], ...Array.from(this.deps.catalog.list(), cmd => cmd.name)])
-                for (const command of commands) {
-                    const members = manifests?.getPool().members(command) ?? []
-                    const eligible = members.filter(member => active.has(member.nodeId) && (active.get(member.nodeId)?.allowedCommands?.includes(command) ?? true) && (!member.eligibleUIs || member.eligibleUIs.has(ui.ContextType())))
-                    lines.push(`/${command}: ${eligible.map(member => member.nodeId).join(', ') || (members.length
-                        ? 'no active eligible provider for this interface' : 'no connected provider')}`)
-                }
-                const hubs = await Promise.all(this.deps.hubs.map(async url => {
-                    try {
-                        const response = await fetch(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(3000) })
-                        return `${url} · reachable (${response.status})`
-                    } catch { return `${url} · unreachable` }
-                }))
-                for (const line of [...lines, ...hubs].slice(0, 50)) await ctx.reply(line)
-                if (!lines.length && !hubs.length) await ctx.reply('No nodes or hubs configured.')
-            },
-        })
+        registerAvailability(commands)
     }
 
     private async mutate(id: string, entry: AdminConfirmation) {

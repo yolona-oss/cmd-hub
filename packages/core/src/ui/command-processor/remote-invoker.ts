@@ -1,6 +1,6 @@
 import type { ManagedInvocationSession, ManagedInvocationSessionFactory } from '../../cmdhub/managed-sessions'
 import { randomUUID } from 'crypto'
-import { NODE_PREFLIGHT_CAPABILITY } from '@cmd-hub/transport'
+import { eligibleForUI, NODE_PREFLIGHT_CAPABILITY } from '@cmd-hub/transport'
 import type {
     ICmdNodeClient,
     ManifestAggregator,
@@ -130,7 +130,7 @@ export class RemoteCmdInvoker {
 
     hasInputFileProvider(command: string, ui: string): boolean {
         return Boolean(this.deps.fileBackend && this.deps.aggregator.getPool().members(command)
-            .some(member => (!member.eligibleUIs || member.eligibleUIs.has(ui)) && this.acceptsInputFiles(member)))
+            .some(member => eligibleForUI(member, ui) && this.acceptsInputFiles(member)))
     }
 
     /** Inspect members without consuming a turn in the execution pool. */
@@ -143,8 +143,8 @@ export class RemoteCmdInvoker {
         const pool = aggregator.getPool()
         for (const member of pool.members(command)) {
             if (signal.aborted) return
-            const { nodeId, eligibleUIs } = member
-            if (eligibleUIs && !eligibleUIs.has(ui)) continue
+            const { nodeId } = member
+            if (!eligibleForUI(member, ui)) continue
             if (!aggregator.getManifest(nodeId)?.publishedCapabilities?.includes(NODE_PREFLIGHT_CAPABILITY)) continue
             if (documents.length && !this.acceptsInputFiles(member, documents)) continue
             // Never send all answers to a peer that lacks a validator list.
