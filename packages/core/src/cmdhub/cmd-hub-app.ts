@@ -1,6 +1,6 @@
 import { HubMaintenance } from './hub-maintenance'
 import { registerOperatorPayoutSettings } from './operator-payout-settings'
-import { CAP_OperatorAutoPayout, OperatorAutoPayout } from './operator-auto-payout'
+import { CAP_OperatorAutoPayout, OperatorAutoPayout, configurePayouts } from './operator-auto-payout'
 import { z } from 'zod'
 import {
     Application,
@@ -291,7 +291,9 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
         const statements = federation && ledger && statementStore
             ? new OperatorStatementsService(ledger, statementStore, federation.settlement)
             : undefined
-        const transferProvider = this.get(CAP_OperatorTransferProvider)
+        const adapter = this.get(CAP_OperatorTransferProvider)
+        const transferProvider = federation?.settlement.automaticPayouts && adapter
+            ? configurePayouts(adapter, federation.settlement) : undefined
         if (federation?.settlement.automaticPayouts && statementStore && transferProvider && !this.has(CAP_OperatorAutoPayout)) {
             const payouts = new OperatorAutoPayout(statementStore, transferProvider)
             this.provide(CAP_OperatorAutoPayout, payouts)
@@ -360,9 +362,7 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
                     })
                 }
                 if (statementStore) {
-                    registerOperatorPayoutSettings(dispatcher, () => this.get(CAP_OperatorStatements), () =>
-                        this.get(CAP_OperatorNodes)?.settlement.automaticPayouts ? this.get(CAP_OperatorTransferProvider) : undefined,
-                    )
+                    registerOperatorPayoutSettings(dispatcher, () => this.get(CAP_OperatorStatements), () => transferProvider)
                 }
                 this.federationDispatchers.add(dispatcher)
             }

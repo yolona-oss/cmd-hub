@@ -72,7 +72,7 @@ export class MongoOperatorStatements implements OperatorStatements {
         return [...new Map([...pending, ...preferences].map(item => [this.operatorCurrency(item.managerId, item.currency), item])).values()]
     }
 
-    async reserveTransfer(managerId: string, currency: string, provider: string): Promise<OperatorTransfer | undefined> {
+    async reserveTransfer(managerId: string, currency: string, provider: string, allowed?: (transfer: OperatorTransfer) => boolean): Promise<OperatorTransfer | undefined> {
         const key = this.operatorCurrency(managerId, currency)
         return this.transact(key, async session => {
             const existing = await this.transfers.findOne({ managerId, currency, outcome: { $exists: false } }, { session })
@@ -87,7 +87,11 @@ export class MongoOperatorStatements implements OperatorStatements {
             const { amount, minimum } = this.balanceOf(approved)
             if (amount === 0n || amount < BigInt(minimum) || amount > BigInt(preference.capMinorUnits)) return undefined
             const id = randomUUID()
-            const transfer = { id, managerId, currency, provider, recipient: preference.recipient, minorUnits: amount.toString() }
+            const transfer: OperatorTransfer = {
+                id, managerId, currency, provider, recipient: preference.recipient, minorUnits: amount.toString(),
+                reservedAt: new Date(), ...(preference.route && { route: preference.route }),
+            }
+            if (allowed && !allowed(transfer)) return undefined
             await this.transfers.insertOne({ _id: id, ...transfer }, { session })
             await this.statements.updateMany(
                 { _id: { $in: approved.map(item => item._id) }, state: 'approved' },
@@ -97,6 +101,15 @@ export class MongoOperatorStatements implements OperatorStatements {
         })
     }
 
+    async rememberTransferReference(id: string, reference: string): Promise<void> {
+        if (!/^[A-Za-z0-9._:/-]{1,120}$/.test(reference)) throw new Error('Invalid automatic transfer reference')
+        const result = await this.transfers.updateOne(
+            { _id: id, outcome: { $exists: false }, $or: [{ providerReference: { $exists: false } }, { providerReference: reference }] },
+            { $set: { providerReference: reference } },
+        )
+        if (!result.matchedCount) throw new Error('Cannot bind payout reference')
+    }
+
     async finishTransfer(id: string, outcome: Exclude<OperatorTransferOutcome, { status: 'pending' }>): Promise<void> {
         const transfer = await this.transfers.findOne({ _id: id })
         if (!transfer) throw new Error('Unknown automatic transfer')
@@ -104,6 +117,10 @@ export class MongoOperatorStatements implements OperatorStatements {
             throw new Error('Invalid automatic transfer reference')
         }
         await this.transact(this.operatorCurrency(transfer.managerId, transfer.currency), async session => {
+            const current = await this.transfers.findOne({ _id: id }, { session })
+            if (outcome.status === 'paid' && current?.providerReference && outcome.reference !== current.providerReference) {
+                throw new Error('Payout reference changed')
+            }
             const result = await this.transfers.updateOne({ _id: id, outcome: { $exists: false } }, { $set: { outcome } }, { session })
             if (result.modifiedCount === 0) return
             const fields = outcome.status === 'paid'
@@ -115,7 +132,8 @@ export class MongoOperatorStatements implements OperatorStatements {
             if (outcome.status === 'rejected') {
                 // A definite rejection requires the operator to opt in again before another transfer.
                 await this.preferences.replaceOne(
-                    { _id: this.operatorCurrency(transfer.managerId, transfer.currency), method: 'automatic', provider: transfer.provider, recipient: transfer.recipient },
+                    { _id: this.operatorCurrency(transfer.managerId, transfer.currency), method: 'automatic', provider: transfer.provider, recipient: transfer.recipient,
+                        route: transfer.route ?? { $exists: false } },
                     { managerId: transfer.managerId, currency: transfer.currency, method: 'manual' },
                     { session },
                 )

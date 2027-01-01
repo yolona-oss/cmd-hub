@@ -1,5 +1,6 @@
 import mongoose from 'mongoose'
 import { MongoMemoryReplSet } from 'mongodb-memory-server'
+import { adminTransaction } from '../admin-transaction'
 import { MongoOperatorApplications } from '../repos/operator-applications'
 import { MongoOperatorStatements } from '../repos/operator-statements'
 import { MongoBillingLedger } from '../repos/billing-ledger'
@@ -386,16 +387,61 @@ describe('Mongo billing ledger', () => {
         await statements.setPreference(managerId, { ...preference, capMinorUnits: 119_999 })
         expect(await statements.reserveTransfer(managerId, 'RUB', 'fixture')).toBeUndefined()
         await statements.setPreference(managerId, { ...preference, capMinorUnits: 120_000 })
+        expect(await statements.reserveTransfer(managerId, 'RUB', 'fixture', () => false)).toBeUndefined()
         const transfer = await statements.reserveTransfer(managerId, 'RUB', 'fixture')
         expect(transfer?.minorUnits).toBe('120000')
         expect(await statements.reserveTransfer(managerId, 'RUB', 'fixture')).toEqual(transfer)
         await expect(statements.reserveTransfer(managerId, 'RUB', 'different')).rejects.toThrow('original provider')
         expect(await statements.recordManualPayout(managerId, 'RUB', 'manual', '120000')).toBeUndefined()
+        await statements.rememberTransferReference(transfer!.id, 'payout-id')
+        await statements.rememberTransferReference(transfer!.id, 'payout-id')
+        await expect(statements.rememberTransferReference(transfer!.id, 'other')).rejects.toThrow('bind')
+        expect((await statements.reserveTransfer(managerId, 'RUB', 'fixture'))?.providerReference).toBe('payout-id')
+        await expect(statements.finishTransfer(transfer!.id, { status: 'paid', reference: 'other' })).rejects.toThrow('changed')
         await statements.finishTransfer(transfer!.id, { status: 'rejected' })
         expect(await statements.getPreference(managerId, 'RUB')).toEqual({ currency: 'RUB', method: 'manual' })
         expect(await statements.recordManualPayout(managerId, 'RUB', 'manual', '120000')).toBe('120000')
     })
 
+
+    it('recovers the original payout after a settlement transaction aborts before commit', async () => {
+        const owner = 'rollback-owner'
+        const store = new MongoOperatorStatements(mongoose.connection)
+        await store.closePeriod({
+            id: 'rollback', startsAt: new Date('2026-04-01'), endsAt: new Date('2026-05-01'),
+            currency: 'RUB', operatorSharePercent: 100, minimumPayoutMinorUnits: 100,
+            netMinorUnits: '100', poolMinorUnits: '100', undistributedMinorUnits: '0',
+            rates: [], revenue: [], allocations: [{ operatorManagerId: owner, minorUnits: '100' }],
+        })
+        await store.approve('rollback', owner)
+        await store.setPreference(owner, {
+            currency: 'RUB', method: 'automatic', provider: 'fixture', recipient: 'token', capMinorUnits: 100,
+        })
+        const reserve = () => store.reserveTransfer(owner, 'RUB', 'fixture')
+        const [first, second] = await Promise.all([reserve(), reserve()])
+        expect(first).toBeDefined()
+        expect(second).toEqual(first)
+        const id = first!.id
+        const paid = { status: 'paid' as const, reference: 'settled' }
+        await store.rememberTransferReference(id, paid.reference)
+        const session = await mongoose.connection.startSession()
+        try {
+            await expect(session.withTransaction(() => adminTransaction.run(session, async () => {
+                await store.finishTransfer(id, paid)
+                throw new Error('Abort before commit')
+            }))).rejects.toThrow('Abort before commit')
+        } finally {
+            await session.endSession()
+        }
+        const restarted = new MongoOperatorStatements(mongoose.connection)
+        expect((await restarted.listForOperator(owner))[0].state).toBe('processing')
+        expect(await restarted.recordManualPayout(owner, 'RUB', 'duplicate', '100')).toBeUndefined()
+        expect(await restarted.reserveTransfer(owner, 'RUB', 'fixture')).toEqual({ ...first, providerReference: 'settled' })
+        await restarted.finishTransfer(id, paid)
+        await restarted.finishTransfer(id, paid)
+        expect(await restarted.listForOperator(owner)).toEqual([expect.objectContaining({ state: 'paid', payoutReference: 'settled' })])
+        expect(await reserve()).toBeUndefined()
+    })
 
     it('releases promo capacity once after a matching confirmed cancellation', async () => {
         await ledger.publishPromo({

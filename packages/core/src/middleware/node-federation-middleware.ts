@@ -12,9 +12,16 @@ export interface OwnedNode {
     lastSeen: number | null
 }
 
+const country = z.string().regex(/^[A-Z]{2}$/)
 const federationConfigSchema = z.object({
     managedSessions: z.record(z.array(z.string())).default({}),
     automaticPayouts: z.boolean().default(false),
+    payoutPolicy: z.object({
+        provider: z.string().min(1),
+        senderCountry: country,
+        recipients: z.record(country, z.array(z.string().min(1)).nonempty()),
+        opaqueOnly: z.boolean().default(true),
+    }).strict().optional(),
     applicationsOpen: z.boolean().default(false),
     operatorSharePercent: z.number().int().min(0).max(100).default(30),
     payoutPeriod: z.enum(['monthly', 'twice-monthly', 'weekly']).default('monthly'),

@@ -84,3 +84,53 @@ pnpm --filter @cmd-hub/telegram-example run smoke --suite all
 ```
 
 The default check launches the same catalog and node commands as the live application. It runs the starter commands and checks session persistence, the sales review, a simulated payment, and a paid CSV export. Use `--suite basic`, `--suite telegram-workflows`, `--suite billing-and-credits`, or `--suite node-federation` for focused regressions. Smoke uses temporary MongoDB and local ports. Telegram credentials are only needed for the live walkthrough.
+
+## Operator payouts
+
+Automatic payouts default to off. Each hub selects one transfer provider, sender country and settlement currency. Enable only the recipient countries and methods the provider advertises for that combination. The SDK rejects unsupported combinations when automatic processing starts. Incoming purchases have separate provider settings.
+
+The example host exposes [a YooKassa adapter](src/hub/yookassa-payouts.ts) for RU to RU in RUB. Pass the adapter to `createHub` in the profile. Read the credentials in the host process and keep them out of hub configuration. Use a separate database for test payments because a successful test payout marks test statements paid.
+
+```ts
+const transferProvider = await yooKassaPayouts({ agentId, secretKey, mode: 'test' })
+const profile: HubProfile = {
+    billing: true,
+    transferProvider,
+    federation: {
+        automaticPayouts: false,
+        settlementCurrency: 'RUB',
+        payoutPolicy: {
+            provider: transferProvider.id,
+            senderCountry: 'RU',
+            recipients: { RU: ['card', 'wallet'] },
+            opaqueOnly: true,
+        },
+    },
+}
+```
+
+With automatic processing enabled, `opaqueOnly` defaults to true. This limits what the hub collects. The provider can still identify the recipient. The hub stores the selected ID with the preference and transfer. Protect access to the database and private chat history.
+
+| Route | Recipient input | Setup |
+| --- | --- | --- |
+| `RU-RU-card` | Reusable payout token from the [YooKassa widget](https://yookassa.ru/developers/payouts/making-payouts/bank-card/using-payout-widget/implementing-widget) | Recommended for data minimization. Host the widget separately. Never submit card numbers to the hub. |
+| `RU-RU-wallet` | [YooMoney wallet number](https://yookassa.ru/developers/payouts/making-payouts/yoo-money) | Include `wallet` and set `opaqueOnly: false`. Simpler onboarding for wallet holders. |
+
+In private chat use `/my_payout RUB automatic <recipient> <cap-in-kopecks> RU-RU-card` and confirm the masked preview within five minutes. Omit the recipient and cap to see available routes. The route expresses the configured destination. The host must verify recipient eligibility during onboarding.
+
+For another service implement `OperatorTransferProvider` in the application. Give each account and environment a stable, distinct ID. Advertise the supported currencies and routes, including the identifier validator and whether it uses an opaque token. For example, a future Stripe adapter could offer a connected account ID for eligible countries. Set the hub currency and a minimum in minor units for currencies without defaults. No Stripe integration is bundled.
+
+### Sandbox verification
+
+From the repository root, store `YOOKASSA_PAYOUT_AGENT_ID` and `YOOKASSA_PAYOUT_SECRET_KEY` in the ignored file below. To include cards, add `YOOKASSA_TEST_PAYOUT_TOKEN` from the widget using a [test card](https://yookassa.ru/developers/payouts/testing-and-going-live/testing/bank-card).
+
+```fish
+pnpm --filter @cmd-hub/telegram-example... run build
+node --env-file=.local/yookassa-payouts.test.env examples/telegram/build/src/staging/payout-sandbox.js
+```
+
+This opt-in check uses temporary MongoDB and requires an enabled test gateway. It exercises approval, caps, currency, successful and canceled payouts, lost responses, delayed status visibility, a failed settlement write, restart and reconciliation.
+
+For offline recovery checks, use `pnpm --filter @cmd-hub/telegram-example run smoke --suite node-federation` after building. The smoke uses simulated YooKassa responses and temporary MongoDB. It covers duplicate purchases and partial refunds, competing payout workers, HTTP failures, malformed responses, credential rotation, gateway changes, amount limits and pending card payouts.
+
+Before live use, verify onboarding and limits with the provider and explicitly select live credentials and mode. To roll back, disable automatic payouts, stop workers and reconcile outstanding transfers against the original gateway before any manual payment. The adapter retries the same transfer ID for less than 23 hours from reservation, within [YooKassa’s 24-hour window](https://yookassa.ru/developers/using-api/interaction-format). It polls known references and searches by transfer metadata after the retry window. Unresolved or ambiguous results stay reserved. Never issue a replacement just because a lookup is empty.

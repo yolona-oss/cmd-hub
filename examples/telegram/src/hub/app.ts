@@ -1,3 +1,4 @@
+import { CAP_OperatorTransferProvider, type OperatorTransferProvider } from '@cmd-hub/common'
 import { CmdHubApp, CmdNodeClientMiddleware, GrpcServerMiddleware, NodeFederationMiddleware, type CommandCatalogOptions } from '@cmd-hub/core'
 import { GridFsStorageMiddleware, MongoStorageMiddleware } from '@cmd-hub/storage-mongo'
 import { TelegramUI, type TelegramFlowConfig } from '@cmd-hub/ui-telegram'
@@ -7,6 +8,7 @@ import type { AppSettings } from './config'
 export interface HubProfile {
     commandCatalog?: CommandCatalogOptions
     billing?: boolean
+    transferProvider?: OperatorTransferProvider
     federation?: Record<string, unknown>
 }
 
@@ -36,6 +38,7 @@ export function createHub(
         .use(new GrpcServerMiddleware({ insecure: true }))
         .use(new CmdNodeClientMiddleware())
     if (profile.federation) hub.use(new NodeFederationMiddleware())
+    if (profile.transferProvider) hub.provide(CAP_OperatorTransferProvider, profile.transferProvider)
     return hub
 }
 
