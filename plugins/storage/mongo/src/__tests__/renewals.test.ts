@@ -108,3 +108,17 @@ it('preserves a payment that arrives during the checkout history check', async (
     expect(await ledger.fulfillRenewal(receipt)).toBe('duplicate')
     expect((await ledger.latestSubscription(account))?.id).toBe(order.id)
 })
+
+it('quotes the same rollover allowance that reservations consume', async () => {
+    const accountId = 'rollover'
+    const { receipt } = await prepare(accountId)
+    await ledger.fulfillRenewal(receipt)
+    time += 1000
+    const prices = [price, price, price]
+    const { items } = await ledger.quote(accountId, prices)
+    expect(items.map(item => item.covered)).toEqual([true, true, false])
+    for (const [index, item] of items.entries()) {
+        expect(await ledger.reserve(accountId, String(index), price.credits, price))
+            .toBe(item.covered ? 'reserved' : 'credits-disabled')
+    }
+})
