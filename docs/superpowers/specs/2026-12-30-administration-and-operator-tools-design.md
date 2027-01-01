@@ -57,3 +57,9 @@ Exercise mutations against temporary staging accounts, plans, balances, and node
 The master can archive or restore a plan with `/admin_prepare plan-archive <plan>` or `/admin_prepare plan-restore <plan>`, followed by `/admin_confirm`. The plan's versions and prepaid terms remain intact. Archive blocks new renewal quotes and orders across all versions. Payments on orders prepared before archive can still complete. Publishing a newer version leaves the plan archived until a master restores it. Both changes use the ordinary administrative audit transaction.
 
 Unexpected command and Telegram handling failures display a short reference also present in the process log. Remote execution failures log their reference on the serving node. Expected validation and explicit service messages keep their normal display.
+
+## Statement review and command registration, 2027-01-01
+
+Billing and settlement commands now register separately. OperatorTools owns authorization, confirmation expiry, actor and UI binding, and the audit transaction. The refund preview identifies renewals and explains whether approval will revoke the term.
+
+Statement approval looks up the requested operator and period directly. The recent earnings view still returns at most 24 periods. A MongoDB regression test creates 25 periods, checks ownership and approves the oldest draft exactly once.
