@@ -1,13 +1,12 @@
 import { DashboardRegistry, type IDashboardRegistry } from './dashboard/dashboard-registry'
 export type { IDashboardRegistry } from './dashboard/dashboard-registry'
 import 'reflect-metadata'
-import { randomUUID } from 'node:crypto'
+import { BillableExecution, type BillingHooks } from './billable-execution'
 
-import { BILLING_LEASE_RENEWAL_MS, accountPrincipalKey, managerIdFromPrincipal, WithInit, Chain, isContainsAll, anyToString, reportUnexpectedError, validateWithNeighborsMap } from "@cmd-hub/common";
+import { accountPrincipalKey, managerIdFromPrincipal, WithInit, Chain, isContainsAll, anyToString, reportUnexpectedError, validateWithNeighborsMap } from "@cmd-hub/common";
 import type {
     BatchCreditQuote,
     BillingLedger,
-    BillingSettlement,
     IManagerRepo,
     IAccountRepo,
     ISessionLogRepo,
@@ -131,8 +130,7 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
     private accessResolver?: AccessResolver
     private _nodeClient: { configReload?(nodeId: string, moduleName: string): Promise<void> } | null = null
     private _repos: DispatcherRepos | null = null
-    private acceptingPaidRuns = true
-    private readonly activeBillingReleases = new Set<() => Promise<void>>()
+    private readonly billing = new BillableExecution()
     private chain: ICommandHandlerChain<UIContextType>
 
     constructor() {
@@ -270,78 +268,17 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
         if (denied) return denied
         const ledger = this._repos?.billingLedger
         const price = ledger && this.catalog?.priceFor(compiled.command)
-        if (!ledger || !price) {
-            const result = await this.invokeCompiled(userId, compiled, ctx, uiImpl)
-            if (ledger && !this.administrativeCommands.has(compiled.command)) {
-                await this.recordBillingCompletion(ledger, accountPrincipalKey(ctx.manager), compiled.billingRunId ?? randomUUID(), compiled.command, result)
-            }
-            return result
+        if (!ledger || (!price && this.administrativeCommands.has(compiled.command))) {
+            return this.invokeCompiled(userId, compiled, ctx, uiImpl)
         }
-
-        const rejected = (text: string): RemoteInvokeResult => ({ success: false, markup: { text }, messageType: 'system' })
-        if (!this.acceptingPaidRuns) return rejected('Billing is shutting down.')
-        const accountId = accountPrincipalKey(ctx.manager)
-        const runId = compiled.billingRunId ?? randomUUID()
-        const reservation = ledger.reserve(accountId, runId, price.credits, {
-            command: compiled.command,
-            creditsEnabled: price.creditsEnabled,
-        })
-        let settlement: Promise<BillingSettlement> | undefined
-        const settle = (outcome: BillingSettlement) => {
-            settlement ??= ledger.settle(accountId, runId, outcome)
-            return settlement
-        }
-        let heartbeat: NodeJS.Timeout | undefined
-        const release = async () => {
-            if (heartbeat) clearInterval(heartbeat)
-            if (await reservation === 'reserved') await settle('release')
-        }
-        this.activeBillingReleases.add(release)
-        try {
-            const funding = await reservation
-            if (funding === 'credits-disabled') return rejected('Credit-funded execution is disabled for this command.')
-            if (funding === 'duplicate') return rejected('This run has already been submitted.')
-            if (funding === 'insufficient') return rejected(`This run requires ${price.credits} credits.`)
-
-            let result: RemoteInvokeResult | undefined
-            heartbeat = setInterval(() => {
-                void ledger.renewReservation(accountId, runId).catch(() => log.warn('Could not renew billing reservation'))
-            }, BILLING_LEASE_RENEWAL_MS)
-            heartbeat.unref()
-            try {
-                if (!this.acceptingPaidRuns) return rejected('Billing is shutting down.')
-                result = await this.invokeCompiled(userId, compiled, ctx, uiImpl, {
-                    checkpoint: () => ledger.checkpoint(accountId, runId),
-                    bindServingNode: (nodeId, managerId, retryFrom) => ledger.bindServingNode(accountId, runId, nodeId, managerId, retryFrom),
-                })
-                return result
-            } finally {
-                clearInterval(heartbeat)
-                await settle(result?.success ? 'capture' : 'release')
-                if (result) await this.recordBillingCompletion(ledger, accountId, runId, compiled.command, result)
-            }
-        } finally {
-            this.activeBillingReleases.delete(release)
-        }
+        return this.billing.execute(
+            ledger, accountPrincipalKey(ctx.manager), compiled.command, compiled.billingRunId, price,
+            hooks => this.invokeCompiled(userId, compiled, ctx, uiImpl, hooks),
+        )
     }
 
-    private async recordBillingCompletion(
-        ledger: BillingLedger, accountId: string, runId: string, command: string, result: RemoteInvokeResult,
-    ): Promise<void> {
-        if (!result.success && !result.completed) return
-        try {
-            await ledger.recordCompletion(accountId, runId, command)
-        } catch {
-            log.warn('Could not record completed command for billing statistics')
-        }
-    }
-
-    async releaseBillingReservations(): Promise<void> {
-        this.acceptingPaidRuns = false
-        const outcomes = await Promise.allSettled([...this.activeBillingReleases].map(release => release()))
-        if (outcomes.some(outcome => outcome.status === 'rejected')) {
-            throw new Error('Some billing reservations could not be released during shutdown')
-        }
+    releaseBillingReservations(): Promise<void> {
+        return this.billing.releaseBillingReservations()
     }
 
     private async invokeCompiled(
@@ -349,7 +286,7 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
         compiled: ICommandCompiled,
         ctx: UIContextType,
         uiImpl: IUI<UIContextType>,
-        billing?: { checkpoint(): Promise<void>; bindServingNode(nodeId: string, managerId?: string, retryFrom?: string): Promise<void> },
+        billing?: BillingHooks,
     ): Promise<RemoteInvokeResult> {
         const local = this.tryGetInvokable(compiled.command)
         if (local && isOneShot(local.invokable)) {
@@ -362,7 +299,7 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
             return { success: true, markup: { text: '' }, messageType: 'system' }
         }
         if (this._remoteInvoker) {
-            const canRetry = async () => (!billing || this.acceptingPaidRuns) &&
+            const canRetry = async () => (!billing || this.billing.accepting) &&
                 !await this.checkAccess(compiled.command, ctx, uiImpl.ContextType())
             return this._remoteInvoker.invokeLegacy(userId, compiled, ctx, uiImpl, this,
                 billing?.checkpoint, billing?.bindServingNode, canRetry)
@@ -376,7 +313,7 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
 
     attachRepos(repos: DispatcherRepos): void {
         this._repos = repos
-        this.acceptingPaidRuns = true
+        this.billing.resume()
     }
 
     /** Throws when no storage middleware has run. */
