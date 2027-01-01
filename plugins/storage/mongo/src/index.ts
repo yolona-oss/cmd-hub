@@ -1,4 +1,4 @@
-export const STORAGE_MONGO_VERSION = '0.0.1'
+export const STORAGE_MONGO_VERSION = '2.0.0-rc.1'
 
 export * from './connection'
 export * from './models'
