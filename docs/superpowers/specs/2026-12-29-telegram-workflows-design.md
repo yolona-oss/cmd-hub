@@ -1,6 +1,6 @@
-# cmd-hub v2: Telegram Workflows and Command Builder
+# cmd-hub v2.0.0 — Telegram Workflows and Command Builder
 
-**Status** — The main Telegram workflow is implemented. The [approved overview](2026-11-19-cmd-hub-v2-overview-design.md#7-telegram-experience) defines the product behavior. The [Telegram flow guide](../../telegram-flows.md) documents the implemented configuration API.
+**Status** — The main Telegram workflow is implemented. The [approved overview](2026-11-19-cmd-hub-v2.0.0-overview-design.md#7-telegram-experience) defines the product behavior. The [Telegram flow guide](../../telegram-flows.md) documents the implemented configuration API.
 
 - Implemented in the first increment. Private-chat Home, application-defined screens and inline keyboards, button suggestions with a typed answer on the same step, branching, review and correction through the dispatcher, and dashboard control targeting for concurrent runs.
 - The default Tools menu generates forms from the command catalog. Generated forms use valid saved values and defaults, prompt for missing required fields, and offer review, field editing, paginated settings, and a live availability check. The catalog and long choice lists support search and pagination.

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Fix the verified review findings in code that survives cmd-hub v2: hub ↔ node authentication and encryption, node reconnect, and core correctness bugs, plus dependency cleanup.
+**Goal:** Fix the verified review findings in cmd-hub v2.0.0 covering hub and node authentication, encryption, reconnection, core correctness and dependency cleanup.
 
 **Architecture:** Register now issues a per-node session token that every later node → hub call must present; hub → node calls use mTLS with fingerprint pinning in both directions; core bugs are fixed in place with a regression test each. No new packages.
 

@@ -1,6 +1,6 @@
 # Install and verify the cmd-hub SDK v2.0.0
 
-The seven SDK packages ship CommonJS entry points and TypeScript declarations. Use Node.js 24, pnpm 10.33.0 and TypeScript 5.9. [Install from npm](#install-from-npm) or verify the packages from a checkout. See the [release notes](v2-release-notes.md) before upgrading.
+The seven SDK packages ship CommonJS entry points and TypeScript declarations. Use Node.js 24, pnpm 10.33.0 and TypeScript 5.9. [Install from npm](#install-from-npm) or verify the packages from a checkout. See the [release notes](v2.0.0-release-notes.md) before upgrading.
 
 ## Try the packages from a checkout
 

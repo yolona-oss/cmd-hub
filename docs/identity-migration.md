@@ -1,6 +1,6 @@
 # Upgrade v1 identities and rehearse rollback
 
-Use this runbook for each deployment before starting v2 on a v1 database. The [migration](../plugins/storage/mongo/src/migrations/0002-telegram-identity.ts) permanently removes web-only accounts, passwords and invitations. It performs multiple writes. Rolling back requires the original backup and matching v1 software and configuration.
+Use this runbook for each deployment before starting v2.0.0 on a v1 database. The [migration](../plugins/storage/mongo/src/migrations/0002-telegram-identity.ts) permanently removes web-only accounts, passwords and invitations. It performs multiple writes. Rolling back requires the original backup and matching v1 software and configuration.
 
 **Block cutover if either restore fails, ownership is unresolved, retained data differs or recovery exceeds the agreed downtime.** The [local rehearsal results](superpowers/specs/2026-12-29-identity-and-access-design.md#migration-rehearsal-2027-01-01) cover synthetic records only.
 
@@ -8,7 +8,7 @@ Use this runbook for each deployment before starting v2 on a v1 database. The [m
 
 1. Name the release owner who can stop the rollout, the backup owner responsible for both restores, and the application owner who can verify identity provenance and permissions. If billing is enabled, assign someone to reconcile provider activity. Agree on maximum downtime, acceptable data loss and when to start rollback.
 2. Keep the v1 build, locked dependencies, MongoDB version and topology, deployment configuration and references to its secret versions. Include separate session stores, file storage, queues and application data in the recovery plan. Confirm the backup owner can retrieve the artifacts and decryption keys.
-3. For each snapshot, drain commands and stop ingress, bot polling, web workers, hubs, node jobs, timers and payment workers. Disable automatic restarts. Stop both v1 and v2 writers, including any external jobs with database access. Preserve pending updates and callback delivery positions. Verify there are no in-flight writes and record the cutoff time and last reconciled transaction.
+3. For each snapshot, drain commands and stop ingress, bot polling, web workers, hubs, node jobs, timers and payment workers. Disable automatic restarts. Stop both v1 and v2.0.0 writers, including any external jobs with database access. Preserve pending updates and callback delivery positions. Verify there are no in-flight writes and record the cutoff time and last reconciled transaction.
 4. Take a consistent snapshot using the deployment's backup procedure. Record its identifier, integrity check, retention deadline and access controls. Keep the original read-only. Copying a stopped standalone data directory is specific to the local test. Never copy a running database directory.
 5. For rehearsal, restore into two isolated targets from that same snapshot. Use separate credentials and endpoints, block production access and external side effects, and disable outbound messages and transfers. Keep one target for v1 recovery. The backup owner must verify each target against the original inventory before it is changed.
 
@@ -76,7 +76,7 @@ node "$migration" > "$review/remaining.json"
 
 Time the independent restore from the start of copying the backup through successful v1 checks. Compare all original counts, documents and indexes, including invitations. Use matching v1 code and configuration with isolated endpoints. Smoke-test retained account lookups, settings, saved sessions and permissions against the recorded v1 baseline. Record the snapshot reference privately. Report redacted totals, builds, elapsed time, discrepancies and sign-off. Leave the deployment blocked until its own rehearsal passes.
 
-After separate deployment approval, repeat the freeze and take a fresh backup. Recheck all differences since rehearsal, including new managers. Verify the recovery copy, approved mapping, target and write freeze before applying once to the cutover database. Repeat the read-only inventory and v2 checks. Reopen traffic in stages and monitor authentication failures, missing sessions and pending transactions.
+After separate deployment approval, repeat the freeze and take a fresh backup. Recheck all differences since rehearsal, including new managers. Verify the recovery copy, approved mapping, target and write freeze before applying once to the cutover database. Repeat the read-only inventory and v2.0.0 checks. Reopen traffic in stages and monitor authentication failures, missing sessions and pending transactions.
 
 **On failure**, stop all writers and ingress again. Preserve the failed state, queues and logs. Restore the pre-cutover snapshot into a clean target with the pinned v1 build and configuration. Repeat the inventory and v1 checks. Reconcile all post-backup writes against journals, queued updates and provider receipts, including purchases, refunds, credits and payouts. Deduplicate by stable operation IDs, keep uncertain transfers reserved and prevent automatic retries or manual repayment. The application and billing owners must account for the differences before the release owner switches traffic back. Keep the system closed if recovery or reconciliation fails.
 
@@ -92,4 +92,4 @@ pnpm --dir "$v1" --filter @cmd-hub/storage-mongo... run build
 env CMD_HUB_V1_MONGO_PACKAGE="$v1/plugins/storage/mongo" pnpm --filter @cmd-hub/storage-mongo exec jest --verbose --silent=false --runInBand src/migrations/__tests__
 ```
 
-Check the output for the original and upgraded totals and `rollbackMs`. Without `CMD_HUB_V1_MONGO_PACKAGE`, CI still compares both restored databases and exercises v2. It skips the separate v1 process and timing report. Remove the temporary build when finished and retain any deployment evidence according to the agreed retention policy.
+Check the output for the original and upgraded totals and `rollbackMs`. Without `CMD_HUB_V1_MONGO_PACKAGE`, CI still compares both restored databases and exercises v2.0.0. It skips the separate v1 process and timing report. Remove the temporary build when finished and retain any deployment evidence according to the agreed retention policy.

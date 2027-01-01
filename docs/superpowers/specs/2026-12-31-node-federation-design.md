@@ -1,6 +1,6 @@
 # Node Federation
 
-Node Federation is opt-in. The hub owns account data and determines which commands a provisioned node can serve. Operator access uses the hub’s shared account identity. See the [v2 overview](2026-11-19-cmd-hub-v2-overview-design.md#6-federation).
+Node Federation is opt-in. The hub owns account data and determines which commands a provisioned node can serve. Operator access uses the hub’s shared account identity. See the [v2.0.0 overview](2026-11-19-cmd-hub-v2.0.0-overview-design.md#6-federation).
 
 ## Settlement decisions
 

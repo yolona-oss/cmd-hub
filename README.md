@@ -12,7 +12,7 @@ pnpm --filter @cmd-hub/telegram-example... run build
 pnpm --filter @cmd-hub/telegram-example run smoke --suite telegram-release
 ```
 
-See the [SDK guide](docs/sdk.md) to install the seven packages, the [v2.0.0 release notes](docs/v2-release-notes.md) for compatibility changes and the [migration runbook](docs/identity-migration.md) before upgrading an existing deployment.
+See the [SDK guide](docs/sdk.md) to install the seven packages, the [v2.0.0 release notes](docs/v2.0.0-release-notes.md) for compatibility changes and the [migration runbook](docs/identity-migration.md) before upgrading an existing deployment.
 
 ## Architecture
 
