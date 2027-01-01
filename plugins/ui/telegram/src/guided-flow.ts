@@ -1,4 +1,8 @@
-import type { BatchCreditQuote } from '@cmd-hub/common'
+import { GuidedResults, FLOW_CALLBACK_PREFIX, DRAFT_RETENTION_MS } from './guided-results'
+import {
+    batchReview, confirmBatch, LINKS_PER_PAGE,
+    type GuidedBatch, type BatchBilling, type BatchEntry, type BatchSubmission,
+} from './guided-batch'
 import { randomBytes } from 'node:crypto'
 import { log, type GuidedDraft } from '@cmd-hub/common'
 import { chunkForTelegram } from './chunk'
@@ -75,20 +79,9 @@ interface Session {
     savedDraft?: GuidedDraft
     pendingForm?: FormRequest
     links?: { matches: readonly TelegramLinkMatch[]; page: number; selected: Set<string> }
-    batch?: { entries: BatchEntry[]; page: number; editing?: TelegramGeneratedForm; quote?: BatchCreditQuote; executing?: boolean }
+    batch?: GuidedBatch
     picker?: { screen: string; requestId: number }
     listEdit?: { screen: string; selected: Set<string>; page: number }
-}
-
-interface BatchEntry {
-    match: TelegramLinkMatch
-    form?: TelegramGeneratedForm
-}
-
-interface BatchSubmission {
-    label: string
-    action: Extract<TelegramFlowAction, { kind: 'run' }>
-    answers: Answers
 }
 
 interface FormRequest {
@@ -132,14 +125,12 @@ export type TelegramFlowRunResult = void | TelegramFlowCorrection | {
     outputText?: string
 }
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000
-const DRAFT_RETENTION_MS = 24 * 60 * 60 * 1000
 const REPLACE_FORM = 'generated:replace'
 const LINK_PICKER = 'generated:links'
 const BATCH_PICKER = 'generated:batch'
 const BATCH_REVIEW = 'generated:batch-review'
 const DISCARD_FORM = 'generated:discard'
-const LINKS_PER_PAGE = 8
-export const FLOW_CALLBACK_PREFIX = 'flow:'
+export { FLOW_CALLBACK_PREFIX } from './guided-results'
 
 function resolve<T>(entry: ScreenContent<T>, session: Session, ctx: TgContext): T | Promise<T> {
     return typeof entry === 'function'
@@ -152,9 +143,7 @@ export class TelegramGuidedFlow {
     private readonly busy = new Set<number>()
     private readonly submitting = new WeakSet<TelegramGeneratedForm>()
     private readonly completed = new WeakSet<TelegramGeneratedForm>()
-    private readonly resultActions = new Map<string, {
-        chatId: number; owner: string; messageId: number; expires: number; action: TelegramFlowAction
-    }>()
+    private readonly results: GuidedResults
 
     constructor(
         private readonly config: TelegramFlowConfig,
@@ -164,11 +153,9 @@ export class TelegramGuidedFlow {
         private readonly drafts?: TelegramDraftStorage,
         private readonly edit?: (ctx: TgContext, work: () => Promise<unknown>) => Promise<void>,
         private readonly deepLink?: (ctx: TgContext, payload: string) => Promise<FormRequest | undefined>,
-        private readonly billing?: {
-            quote(ctx: TgContext, commands: readonly string[]): Promise<BatchCreditQuote | undefined>
-            partial(): boolean
-        },
+        private readonly billing?: BatchBilling,
     ) {
+        this.results = new GuidedResults(config, (chat, message) => this.observeMessage(chat, message))
         this.screen(config.home)
         for (const [id, screen] of Object.entries(config.screens)) {
             if (id.startsWith('generated:')) throw new Error('Telegram flow screen uses a reserved prefix')
@@ -239,51 +226,7 @@ export class TelegramGuidedFlow {
                 },
             }
         }
-        const batch = session?.batch
-        if (id === BATCH_REVIEW && batch) {
-            return {
-                text: async (_answers, ctx) => {
-                    const ru = ctx.manager.locale === 'ru'
-                    if (batch.executing) return ru ? 'Выполняются оплаченные команды.' : 'Running the funded items.'
-                    batch.quote = await this.billing?.quote(ctx, batch.entries.map(({ match }) => match.command))
-                    const ready = batch.entries.filter(({ form }) => form?.ready?.(form.answers)).length
-                    const title = ru ? 'Проверьте пакет перед запуском.' : 'Review the batch before running.'
-                    const quote = batch.quote
-                    const amounts = quote?.items.map(item => `/${item.command}: ${item.unavailable ? 'unavailable'
-                        : item.subscription ? 'subscription' : `${item.credits} credits`}`)
-                    if (quote && amounts) {
-                        amounts.push(`Total: ${quote.items.reduce((sum, item) => sum + item.credits, 0)} credits`)
-                        if (quote.shortfall) amounts.push(`Shortfall: ${quote.shortfall} credits. Open /credits to top up.`)
-                    }
-                    return [`${title}\n${ready}/${batch.entries.length} ${ru ? 'готово' : 'ready'}`, ...(amounts ?? [])].join('\n')
-                },
-                rows: (_answers, ctx) => {
-                    const ru = ctx.manager.locale === 'ru'
-                    const start = batch.page * LINKS_PER_PAGE
-                    const rows: TelegramFlowAction[][] = batch.entries.slice(start, start + LINKS_PER_PAGE)
-                        .map(({ match, form }) => [{
-                            kind: 'batch-edit', command: match.command,
-                            label: `${match.label} · ${!form ? (ru ? 'Недоступна' : 'Unavailable')
-                                : form.ready?.(form.answers) ? (ru ? 'Готово' : 'Ready') : (ru ? 'Нужны параметры' : 'Needs input')}`,
-                        }])
-                    const navigation: TelegramFlowAction[] = []
-                    if (batch.page > 0) navigation.push({ kind: 'batch-page', label: '‹', page: batch.page - 1 })
-                    if (start + LINKS_PER_PAGE < batch.entries.length) {
-                        navigation.push({ kind: 'batch-page', label: '›', page: batch.page + 1 })
-                    }
-                    if (navigation.length) rows.push(navigation)
-                    if (!batch.executing && batch.entries.every(({ form }) => form?.submission && form.ready?.(form.answers))) {
-                        const covered = batch.quote?.items.filter(item => item.covered).length
-                        const canRun = covered === undefined || covered === batch.entries.length || (!!covered && this.billing?.partial())
-                        rows.push([{ kind: 'batch-confirm', label: canRun
-                            ? (ru ? 'Запустить пакет' : 'Run batch')
-                            : (ru ? 'Обновить расчёт' : 'Refresh quote') }])
-                    }
-                    rows.push([{ kind: 'back', label: ru ? 'К выбору команд' : 'Back to selection' }])
-                    return rows
-                },
-            }
-        }
+        if (id === BATCH_REVIEW && session?.batch) return batchReview(session.batch, !!this.billing?.partial())
         const screen = (session?.batch?.editing ?? session?.form)?.screens.get(id)
             ?? (Object.hasOwn(this.config.screens, id) ? this.config.screens[id] : undefined)
         if (!screen) throw new Error(`Unknown Telegram flow screen "${id}"`)
@@ -314,6 +257,10 @@ export class TelegramGuidedFlow {
     }
 
     private async render(ctx: TgContext, session: Session, options: { error?: string; omitRun?: boolean; fresh?: boolean } = {}): Promise<void> {
+        const batch = session.batch
+        if (session.screen === BATCH_REVIEW && batch && !batch.executing) {
+            batch.quote = await this.billing?.quote(ctx, batch.entries.map(({ match }) => match.command))
+        }
         const screen = this.screen(session.screen, session)
         const scope = this.scope(session)
         const text = await resolve(screen.text, scope, ctx)
@@ -531,96 +478,26 @@ export class TelegramGuidedFlow {
                 session.trail = session.trail.slice(0, index)
                 await this.render(ctx, session, { error: result.message })
             })
-            if ('success' in result && (result.activity || result.undeliveredText)) await this.offerResultActions(ctx, result)
+            if ('success' in result && (result.activity || result.undeliveredText)) await this.results.offer(ctx, result)
         }).catch(() => {
             log.error('Telegram guided command execution failed')
             void ctx.reply(ctx.manager.locale === 'ru' ? 'Не удалось запустить команду.' : 'Could not run the command.').catch(() => undefined)
         }).finally(() => { if (form) this.submitting.delete(form) })
     }
 
-    private resultButtons(
-        ctx: TgContext, result: Extract<TelegramFlowRunResult, { success: boolean }>, label?: string,
-    ): TelegramFlowAction[] {
-        const ru = ctx.manager.locale === 'ru'
-        const { activity, undeliveredText } = result
-        const suffix = label ? ` · ${label}` : ''
-        const actions: TelegramFlowAction[] = []
-        if (undeliveredText) actions.push({
-            kind: 'retry-output', text: undeliveredText, label: (ru ? 'Доставить результат' : 'Resend result') + suffix,
-        })
-        if (activity) actions.push({
-            kind: 'form', command: activity.command, activityId: activity.id, label: (ru ? 'Повторить' : 'Again') + suffix,
-        })
-        if (activity && Object.hasOwn(this.config.screens, 'preset-name')) {
-            actions.push({
-                kind: 'screen', to: 'preset-name', values: { 'activity-id': activity.id },
-                label: (ru ? 'Сохранить пресет' : 'Save preset') + suffix,
-            })
-        }
-        return actions
-    }
-
-    private resultMenu(ctx: TgContext): TelegramFlowAction {
-        return { kind: 'screen', to: this.config.home, label: ctx.manager.locale === 'ru' ? 'Меню' : 'Menu' }
-    }
-
-    private async replyWithResultButtons(ctx: TgContext, text: string, rows: TelegramFlowAction[][]): Promise<void> {
-        const now = Date.now()
-        for (const [token, saved] of this.resultActions) {
-            if (saved.expires <= now) this.resultActions.delete(token)
-        }
-        // Make room for recent results rather than dropping the whole reply.
-        const size = rows.reduce((count, row) => count + row.length, 0)
-        for (const token of this.resultActions.keys()) {
-            if (this.resultActions.size + size <= 1024) break
-            this.resultActions.delete(token)
-        }
-        const bindings = new Map<string, TelegramFlowAction>()
-        const keyboard = rows.filter(row => row.length).map(row => row.map(action => {
-            const token = FLOW_CALLBACK_PREFIX + randomBytes(12).toString('base64url')
-            bindings.set(token, action)
-            return { text: action.label, callback_data: token }
-        }))
-        const message = await ctx.reply(text, keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : undefined)
-        this.observeMessage(ctx.chat!.id, message.message_id)
-        for (const [token, action] of bindings) {
-            this.resultActions.set(token, {
-                chatId: ctx.chat!.id, owner: ctx.manager.id, messageId: message.message_id,
-                expires: now + DRAFT_RETENTION_MS, action,
-            })
-        }
-    }
-
-    private async offerResultActions(
-        ctx: TgContext, result: Extract<TelegramFlowRunResult, { success: boolean }>,
-    ): Promise<void> {
-        const ru = ctx.manager.locale === 'ru'
-        const status = result.success ? (ru ? 'Запуск завершён.' : 'Run finished.')
-            : (ru ? 'Запуск завершился с ошибкой.' : 'The run did not complete.')
-        const actions = [...this.resultButtons(ctx, result), this.resultMenu(ctx)]
-        try {
-            await this.replyWithResultButtons(ctx, result.outputText || status, [actions])
-        } catch (error) {
-            if (!result.outputText) throw error
-            await this.offerResultActions(ctx, { ...result, outputText: undefined, undeliveredText: result.outputText })
-        }
-    }
-
     private async handleResultAction(ctx: TgContext, token: string): Promise<boolean> {
-        const saved = this.resultActions.get(token)
-        if (!saved || saved.expires <= Date.now() || ctx.chat?.type !== 'private'
-            || saved.chatId !== ctx.chat.id || saved.owner !== ctx.manager.id
-            || saved.messageId !== ctx.callbackQuery?.message?.message_id) return false
+        const saved = this.results.lookup(ctx, token)
+        if (!saved) return false
         await ctx.answerCbQuery().catch(() => undefined)
         await this.withChat(ctx, async () => {
-            if (this.resultActions.get(token) !== saved) return
+            if (this.results.lookup(ctx, token) !== saved) return
             const action = saved.action
             if (action.kind === 'retry-output') {
                 for (const chunk of chunkForTelegram(action.text)) {
                     const sent = await ctx.reply(chunk)
                     this.observeMessage(ctx.chat!.id, sent.message_id)
                 }
-                this.resultActions.delete(token)
+                this.results.remove(token)
                 return
             }
             const previous = this.session(ctx)
@@ -672,62 +549,6 @@ export class TelegramGuidedFlow {
         if (anchor !== -1) session.trail.length = anchor
         session.screen = BATCH_REVIEW
         await this.render(ctx, session)
-    }
-
-    private batchSubmissions(session: Session): BatchSubmission[] | undefined {
-        const entries = session.batch?.entries
-        if (!entries?.length) return undefined
-        const submissions: BatchSubmission[] = []
-        for (const { match, form } of entries) {
-            if (!form?.submission || !form.ready?.(form.answers)) return undefined
-            submissions.push({ label: match.label, action: form.submission, answers: new Map(form.answers) })
-        }
-        return submissions
-    }
-
-    private async executeBatch(ctx: TgContext, submissions: readonly BatchSubmission[]): Promise<void> {
-        const ru = ctx.manager.locale === 'ru'
-        const results: Array<{ text: string; buttons?: TelegramFlowAction[] }> = []
-        for (const { label, action, answers } of submissions) {
-            try {
-                const result = await this.run(ctx, action, answers, true)
-                if (result && 'success' in result) {
-                    const output = result.outputText || result.undeliveredText
-                    results.push({
-                        text: `${result.success ? '✓' : '×'} ${label}${output ? '\n' + output : ''}`,
-                        buttons: this.resultButtons(ctx, result, label),
-                    })
-                    continue
-                }
-                if (result && 'answerKey' in result) {
-                    results.push({ text: `× ${label} — ${result.message}` })
-                    continue
-                }
-            } catch {
-                log.warn('Telegram batch command failed')
-            }
-            results.push({ text: `× ${label}` })
-        }
-        const title = ru ? 'Итоги пакетного запуска' : 'Batch results'
-        let text = title
-        let rows: TelegramFlowAction[][] = []
-        const flush = async (menu = false) => {
-            const chunks = chunkForTelegram(text)
-            const last = chunks.pop()!
-            for (const chunk of chunks) await ctx.reply(chunk)
-            await this.replyWithResultButtons(ctx, last, menu && rows.length ? [...rows, [this.resultMenu(ctx)]] : rows)
-            text = title
-            rows = []
-        }
-        for (const item of results) {
-            if (text !== title && (rows.length + (item.buttons?.length ?? 0) > 24
-                || chunkForTelegram(`${text}\n\n${item.text}`).length > 1)) {
-                await flush()
-            }
-            text += '\n\n' + item.text
-            for (const action of item.buttons ?? []) rows.push([action])
-        }
-        if (text !== title) await flush(true)
     }
 
     private async leaveForm(ctx: TgContext, session: Session, clear: boolean, preserveScreen = false): Promise<void> {
@@ -1016,24 +837,17 @@ export class TelegramGuidedFlow {
                     await this.finishBatchEdit(ctx, session, false)
                     break
                 case 'batch-confirm':
-                    if (session.screen === BATCH_REVIEW && session.batch && (batch = this.batchSubmissions(session))) {
-                        const quote = await this.billing?.quote(ctx, batch.map(({ action }) => action.command))
-                        if (JSON.stringify(quote) !== JSON.stringify(session.batch.quote)) {
-                            batch = undefined
+                    if (session.screen === BATCH_REVIEW && session.batch) {
+                        const confirmed = await confirmBatch(ctx, session.batch, this.billing)
+                        if (!confirmed) {
                             await this.render(ctx, session)
                             break
                         }
-                        if (quote && quote.items.some(item => !item.covered)) {
-                            const covered = batch.filter((_submission, index) => quote.items[index].covered)
-                            if (!this.billing?.partial() || !covered.length) {
-                                batch = undefined
-                                await this.render(ctx, session)
-                                break
-                            }
-                            session.batch.entries = session.batch.entries.filter((_entry, index) => !quote.items[index].covered)
+                        batch = confirmed.submissions
+                        if (confirmed.remaining.length) {
+                            session.batch.entries = confirmed.remaining
                             session.batch.page = 0
                             session.batch.executing = true
-                            batch = covered
                             await this.render(ctx, session)
                             break
                         }
@@ -1106,7 +920,7 @@ export class TelegramGuidedFlow {
         if (launch) this.execute(ctx, session, launch)
         if (batch) {
             const remaining = session.batch
-            void this.executeBatch(ctx, batch).finally(async () => {
+            void this.results.executeBatch(ctx, batch, this.run).finally(async () => {
                 if (remaining?.executing && this.session(ctx) === session && session.batch === remaining) {
                     remaining.executing = false
                     if (session.screen === BATCH_REVIEW) await this.withChat(ctx, () => this.render(ctx, session))
