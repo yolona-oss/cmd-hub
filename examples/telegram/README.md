@@ -83,7 +83,7 @@ pnpm --filter @cmd-hub/telegram-example run smoke
 pnpm --filter @cmd-hub/telegram-example run smoke --suite all
 ```
 
-The default check launches the same catalog and node commands as the live application. It runs the starter commands and checks session persistence, the sales review, a simulated payment, and a paid CSV export. Use `--suite basic`, `--suite telegram-workflows`, `--suite telegram-release`, `--suite billing-and-credits`, or `--suite node-federation` for focused regressions. Smoke uses temporary MongoDB and local ports. Telegram credentials are only needed for the live walkthrough.
+The default check launches the same catalog and node commands as the live application. It runs the starter commands and checks session persistence, the sales review, a simulated payment, and a paid CSV export. Use `--suite basic`, `--suite telegram-workflows`, `--suite telegram-release`, `--suite billing-and-credits`, `--suite provider-reconciliation`, or `--suite node-federation` for focused regressions. Smoke uses temporary MongoDB and local ports. Telegram credentials are only needed for the live walkthrough.
 
 ### Local Telegram release checklist
 
@@ -105,6 +105,20 @@ pnpm --filter @cmd-hub/telegram-example run smoke --suite telegram-release
 - [ ] As a regular tester, request page two and attempt an administrative ban. Expect no report, confirmation code or account change.
 
 See the [local results and live testing limits](../../docs/telegram-workflows-report.md#local-release-verification).
+
+### Local provider reconciliation
+
+Run from the repository root with temporary MongoDB and local gRPC ports available. All provider responses in these checks are simulated. No credentials or external callbacks are required.
+
+```fish
+pnpm --filter @cmd-hub/telegram-example... run build
+pnpm --filter @cmd-hub/telegram-example run smoke --suite provider-reconciliation
+pnpm --filter @cmd-hub/telegram-example run smoke --suite node-federation
+pnpm --filter @cmd-hub/storage-mongo exec jest --runInBand src/__tests__/renewals.test.ts src/__tests__/billing-ledger.test.ts
+pnpm --filter @cmd-hub/ui-telegram exec jest --runInBand src/__tests__/stars-reconciliation.test.ts src/__tests__/telegram-billing.test.ts
+```
+
+The first smoke checks cancellation, missed and repeated payments, refund ordering and renewal replacement. Expect zero net RUB and 24 net XTR. The federation smoke uses separate orders and a synthetic conversion rate to verify spending, attribution and operator settlement. The focused suites cover disputed payments, refund history, automatic and manual review modes and transaction recovery. See the [sanitized results](../../docs/superpowers/specs/2026-12-30-billing-and-credits-design.md#local-provider-reconciliation-2027-01-01).
 
 ## Operator payouts
 

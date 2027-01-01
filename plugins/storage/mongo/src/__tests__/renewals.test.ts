@@ -287,3 +287,62 @@ it('keeps one term and leases one refund for racing paid invoices, including tim
     expect((await ledger.latestSubscription(accountId))?.id).toBe(winner.orderId)
     expect(await ledger.periodRevenue(start, new Date(time + 1))).toEqual([{ currency: 'XTR', netMinorUnits: '12' }])
 })
+
+it.each(['purchase', 'renewal'])('records a verified merchant refund before the %s notification atomically', async kind => {
+    time += 1000
+    const accountId = 'returned-' + kind
+    const orderId = accountId + '-order'
+    const amount = { currency: 'RUB', units: 1200 }
+    const payment = { provider: 'yookassa', paymentId: accountId + '-payment', orderId, amount }
+    if (kind === 'purchase') {
+        await ledger.createPurchase({ id: orderId, provider: payment.provider, accountId, amount, credits: 12 })
+    } else {
+        const plan = { id: 'rub', version: 1, allowance: 1, amount, durationDays: 30, rolloverCap: 0 }
+        await ledger.publishPlan(plan)
+        await ledger.activateSubscription({
+            id: 'prior', accountId, planId: plan.id, planVersion: 1, allowance: 1, paidAmount: amount,
+            startsAt: new Date(time), expiresAt: new Date(time + 1000),
+        })
+        await ledger.prepareRenewal(accountId, orderId, payment.provider, (await ledger.quoteRenewal(accountId, 'prior'))!)
+    }
+    await ledger.rememberPaymentReference(orderId, payment.provider, payment.paymentId, kind === 'renewal')
+    const refund = { refundId: accountId + '-refund', amount, payment }
+    const review = new MongoBillingLedger(mongoose.connection, () => new Date(time))
+    expect(await review.reportPaymentRefund({ ...refund, payment: { ...payment, paymentId: 'other' } })).toEqual({ status: 'missing' })
+    expect(await review.reportPaymentRefund(refund)).toMatchObject({ status: 'reversed' })
+    const reopened = new MongoBillingLedger(mongoose.connection, () => new Date(time))
+    expect(await reopened.reportPaymentRefund(refund)).toMatchObject({ status: 'reversed' })
+    expect(await (kind === 'purchase' ? reopened.fulfillPurchase(payment) : reopened.fulfillRenewal(payment))).toBe('duplicate')
+    expect(await reopened.balance(accountId)).toBe(0)
+    expect((await reopened.latestSubscription(accountId))?.id).toBe(kind === 'purchase' ? undefined : 'prior')
+    expect(await reopened.pendingRefunds(orderId)).toEqual([])
+    expect(await reopened.periodRevenue(new Date(time), new Date(time + 1))).toEqual([{ currency: 'RUB', netMinorUnits: '0' }])
+})
+
+it('keeps early partial refunds under review and rejects a conflicting receipt before issuing credits', async () => {
+    time += 1000
+    const accountId = 'partial-first'
+    const amount = { currency: 'RUB', units: 400 }
+    const provider = 'yookassa'
+    const review = new MongoBillingLedger(mongoose.connection, () => new Date(time))
+    const preparePack = async (id: string) => {
+        await review.createPurchase({ id, provider, amount, accountId, credits: 8 })
+        const paymentId = id + '-payment'
+        await review.rememberPaymentReference(id, provider, paymentId)
+        return { orderId: id, paymentId, provider, amount }
+    }
+    const payment = await preparePack('partial-first-order')
+    const refund = { payment, amount: { ...amount, units: 100 }, refundId: 'partial-first-refund' }
+    expect(await review.reportPaymentRefund({ ...refund, amount: { ...amount, units: 401 } })).toEqual({ status: 'missing' })
+    expect(await review.balance(accountId)).toBe(0)
+    const results = await Promise.all([review.reportPaymentRefund(refund), review.reportPaymentRefund(refund)])
+    expect(results).toEqual([{ status: 'review' }, { status: 'review' }])
+    expect(await review.fulfillPurchase(payment)).toBe('duplicate')
+    expect(await review.pendingRefunds(payment.orderId)).toHaveLength(1)
+    expect(await review.approveReportedRefund(payment.orderId, 100)).toEqual({ status: 'reversed', credits: 2 })
+    const other = await preparePack('unrelated-pack')
+    expect(await review.reportPaymentRefund({ ...refund, payment: other })).toEqual({ status: 'missing' })
+    expect(await review.pendingPurchase(other.orderId)).toBeDefined()
+    expect(await review.balance(accountId)).toBe(6)
+    expect(await review.periodRevenue(new Date(time), new Date(time + 1))).toEqual([{ currency: 'RUB', netMinorUnits: '300' }])
+})

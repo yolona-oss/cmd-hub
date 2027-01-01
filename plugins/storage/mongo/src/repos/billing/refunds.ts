@@ -165,7 +165,7 @@ export class Refunds {
         const purchase = await this.store.purchases.findOne({
             _id: payment.orderId, provider: payment.provider, 'confirmation.paymentId': payment.paymentId,
             'amount.currency': payment.amount.currency, 'amount.units': payment.amount.units,
-        })
+        }, { session: adminTransaction.getStore() })
         if (!purchase) return this.reportRenewalRefund(payment, refund)
 
         const recorded = await this.store.transaction(purchase.accountId, async session => {

@@ -156,3 +156,21 @@ A clean local install with pnpm 10.33.0 passed the workspace build, 578 tests ac
 | Wallet settlement and cancellation | YooKassa test gateway, temporary MongoDB | After a simulated lost response, delayed status and failed settlement write, polling the original payout recovered payment. A separate canceled payout returned to manual mode. |
 
 Run the [federation smoke and payout sandbox](../../../examples/telegram/README.md#sandbox-verification) separately. The merchant test shop and isolated HTTPS callback remain unverified. The test payout gateway exercises outgoing transfers only.
+
+## Local provider reconciliation, 2027-01-01
+
+**Local testing only.** The [reconciliation fixtures](../../../examples/telegram/src/staging/provider-reconciliation.ts) use simulated provider responses with the SDK payment adapters, a temporary MongoDB replica set and a local gRPC node. No live Telegram client, Stars account, YooKassa merchant shop or HTTPS callback was exercised. The earlier payout gateway results above cover outgoing transfers separately.
+
+| Scenario | Expected | Observed |
+|---|---|---|
+| Incoming YooKassa payments | Two successful receipts totaling 2,400 kopecks, one declined checkout excluded | Three refunds totaling 2,400 kopecks. Net revenue was zero. Replaying the decline changed nothing. |
+| Full refund before payment | No spendable credits or new subscription term | Both order types initially returned `missing`. After the fix the payment and refund committed together. Replaying the payment after reopening the ledger returned `duplicate`. |
+| Renewal recovery | Recover the missed payment once and keep access after a partial refund | Polling fulfilled one term. Reviewing 300 kopecks retained it. Reviewing the cumulative 1,200 kopecks revoked it and left the prior term intact. |
+| Telegram Stars | Four receipts totaling 48 XTR, two returns totaling 24 XTR | Net revenue was 24 XTR. A replayed purchase issued five credits once. The remote command spent two, leaving three. |
+| Late Stars renewal | Only one replacement term, with the extra charge excluded from revenue | The original charge stayed open until its return was recorded. Replay left the replacement term unchanged. |
+| Stars reconciliation modes | Review mode never requests a refund. Automatic mode requires confirmation. | Simulated history with duplicate receipts triggered zero requests in review mode and one in automatic mode. A negative API response left the case pending. Outgoing history resolved it. |
+| Operator settlement, separate federation fixture | A 30% share of 400,000 settlement minor units per period | After a 10,000-kopeck refund the ledger retained 300,000 kopecks and 1,000 XTR. The fixture converts each XTR to 100 kopecks with zero fees. Both the manual and simulated automatic paths settled 120,000 kopecks per period. |
+
+The refund ordering fix requires a verified payment and a matching stored checkout reference. An unmatched refund needs reconciliation and redelivery. A partial return follows the configured review policy. A full return observed before delivery closes the new grant or term within the same transaction. Existing grants and terms remain subject to normal review.
+
+Before enabling a deployment, repeat the [local checklist](../../../examples/telegram/README.md#local-provider-reconciliation) against the intended provider test environments with isolated callbacks. Compare receipts, grants, subscription terms, review queues, net revenue and settlement references. Keep unresolved cases open and unverified integrations disabled. Never retry a transfer manually until the original settlement is known.

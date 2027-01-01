@@ -1,5 +1,6 @@
 import type { BillingLedger, BillingSettlement, CreditGrant, SubscriptionTerm, ConfirmedPayment, ConfirmedRefund, CreditPurchase, CreditReversal, BatchCreditQuote, RunPrice, BillingStatistics, BillingPlan, RenewalQuote, SubscriptionPayment, PaymentAmount, CreditPromo, ServedCredits } from '@cmd-hub/common'
 import type { Connection } from 'mongoose'
+import { adminTransaction } from '../admin-transaction'
 import { BillingStore } from './billing/store'
 import { PaymentOrders } from './billing/orders'
 import { Refunds } from './billing/refunds'
@@ -101,8 +102,37 @@ export class MongoBillingLedger implements BillingLedger {
         return this.refunds.pendingRefunds(orderId)
     }
 
-    reportPaymentRefund(refund: ConfirmedRefund): Promise<CreditReversal> {
-        return this.refunds.reportPaymentRefund(refund)
+    async reportPaymentRefund(refund: ConfirmedRefund): Promise<CreditReversal> {
+        const { payment, amount, refundId } = refund
+        if (!payment.paymentId || !refundId || !Number.isSafeInteger(amount.units) || amount.units < 1 ||
+            amount.currency !== payment.amount.currency || amount.units > payment.amount.units) return { status: 'missing' }
+
+        // A verified refund can arrive before the first payment notification. Only
+        // recover orders already bound to this exact checkout by the host.
+        const pending = { _id: payment.orderId, paymentReference: payment.paymentId, cancelledAt: { $exists: false } }
+        const purchase = await this.store.purchases.findOne({ ...pending, provider: payment.provider, confirmation: { $exists: false } })
+        const order = purchase ?? (await this.store.renewals.findOne({
+            ...pending, 'order.provider': payment.provider, paymentId: { $exists: false },
+        }))?.order
+        if (!order) return this.refunds.reportPaymentRefund(refund)
+
+        return this.store.transaction(order.accountId, session => adminTransaction.run(session, async (): Promise<CreditReversal> => {
+            const previous = await this.store.paymentRefunds.findOne({ _id: this.store.key(payment.provider, refundId) }, { session })
+            if (previous) return this.refunds.reportPaymentRefund(refund)
+            const result = purchase ? await this.fulfillPurchase(payment) : await this.fulfillRenewal(payment)
+            if (result === 'mismatch') return { status: 'missing' }
+            const reversal = await this.refunds.reportPaymentRefund(refund)
+            if (result !== 'fulfilled') return reversal
+            if (reversal.status === 'missing') throw new Error('Could not record refund alongside payment')
+            // Only a newly fulfilled, fully returned order has never exposed
+            // its grant or term. Already delivered orders retain normal review.
+            if (amount.units === payment.amount.units && reversal.status === 'review') {
+                const closed = await this.refunds.approveReportedRefund(order.id, amount.units)
+                if (closed.status !== 'reversed') throw new Error('Could not close returned payment')
+                return closed
+            }
+            return reversal
+        }))
     }
 
     reportChargeback(orderId: string, providerReference: string): Promise<CreditReversal> {
