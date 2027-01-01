@@ -20,6 +20,33 @@ describe('Mongo billing ledger', () => {
         await mongo?.stop()
     })
 
+    it('conserves a finite balance under payment redelivery, concurrent reservations and competing settlements', async () => {
+        const accountId = 'burst'
+        const amount = { currency: 'XTR', units: 10 }
+        const receipt = { orderId: 'burst-pack', paymentId: 'burst-charge', provider: 'telegram-stars', amount }
+        await ledger.createPurchase({ id: receipt.orderId, provider: receipt.provider, accountId, amount, credits: 24 })
+        const runs = Array.from({ length: 32 }, (_, i) => 'burst-' + i)
+        const payments = await Promise.all(runs.map(() => ledger.fulfillPurchase(receipt)))
+        expect(payments.filter(value => value === 'fulfilled')).toHaveLength(1)
+        expect(payments.filter(value => value === 'duplicate')).toHaveLength(31)
+        const outcomes = await Promise.all(runs.map(run => ledger.reserve(accountId, run, 2)))
+        const reserved = runs.filter((_, i) => outcomes[i] === 'reserved')
+        expect(reserved).toHaveLength(12)
+        expect(outcomes.filter(value => value === 'insufficient')).toHaveLength(20)
+        expect(await ledger.balance(accountId)).toBe(0)
+        const settled = await Promise.all(reserved.map(async (run, i) => {
+            if (i % 2) await ledger.checkpoint(accountId, run)
+            const [release, capture] = await Promise.all([
+                ledger.settle(accountId, run, 'release'), ledger.settle(accountId, run, 'capture'),
+            ])
+            expect(release).toBe(capture)
+            if (i % 2) expect(release).toBe('capture')
+            return capture
+        }))
+        const spent = settled.filter(value => value === 'capture').length * 2
+        expect(await ledger.balance(accountId)).toBe(24 - spent)
+    }, 30_000)
+
     it('serializes competing reservations and releases only once', async () => {
         const grant = { accountId: 'concurrent', id: 'purchase', credits: 5 }
         await Promise.all([ledger.grant(grant), ledger.grant(grant)])
