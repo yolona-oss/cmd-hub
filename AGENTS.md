@@ -22,10 +22,10 @@ Use pnpm 10.33.0 as pinned in `package.json`. Run these commands from the reposi
 | Run one Jest suite | `pnpm --filter @cmd-hub/ui-telegram exec jest --runInBand src/__tests__/guided-flow.test.ts` |
 | Run workspace tests and dependency checks | `pnpm run test` |
 | Check workspace dependency declarations | `pnpm run check:deps` |
-| Build Telegram staging with dependencies | `pnpm --filter @cmd-hub/telegram-staging... run build` |
-| Run the Telegram staging smoke test | `pnpm --filter @cmd-hub/telegram-staging run smoke` |
+| Build Telegram staging with dependencies | `pnpm --filter @cmd-hub/telegram-example... run build` |
+| Run the Telegram staging smoke test | `pnpm --filter @cmd-hub/telegram-example run smoke` |
 
-Jest configuration is per workspace. Shared mocks for ESM dependencies such as Chalk live under `packages/common/src/__mocks__/`. Integration tests and staging smoke tests can need permission to open local ports for MongoDB and gRPC. MongoDB tests can also need a binary download on a cold machine. Live staging setup, credentials, and suite configuration are documented in the [staging README](staging/telegram/README.md).
+Jest configuration is per workspace. Shared mocks for ESM dependencies such as Chalk live under `packages/common/src/__mocks__/`. Integration tests and staging smoke tests can need permission to open local ports for MongoDB and gRPC. MongoDB tests can also need a binary download on a cold machine. Live staging setup, credentials, and suite configuration are documented in the [staging README](examples/telegram/README.md).
 
 For implementation work, use focused checks during development and run the applicable workspace checks before handoff. Report what passed and what remains unverified.
 
@@ -40,7 +40,7 @@ For implementation work, use focused checks during development and run the appli
 | `packages/cli` | Operator CLI for certificate and node provisioning |
 | `plugins/storage/mongo` | MongoDB repositories and GridFS |
 | `plugins/ui` | CLI, Telegram, and web adapters |
-| `staging/telegram` | Local hub and node launcher with selectable test suites |
+| `examples/telegram` | Telegram starter, local hub and node, and smoke scenarios |
 
 Import across workspace boundaries through package names such as `@cmd-hub/common`. Avoid TypeScript path aliases and deep relative imports across packages. Preserve public utilities, including `OPQBuilder` and `Sequalizer`. Keep application-specific behavior in applications or optional plugins. Billing and federation are opt-in.
 

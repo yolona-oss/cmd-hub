@@ -31,7 +31,7 @@ Plain slash commands still use the existing typed command route. The guided flow
 
 ## Verification
 
-Live staging feedback covered document execution, batch editing and results, active job controls, generated field prompts, and opening saved presets. The [staging checklist](../staging/telegram/README.md#telegram-workflows-live-test-checklist) documents the Telegram scenarios.
+Live staging feedback covered document execution, batch editing and results, active job controls, generated field prompts, and opening saved presets. The [staging checklist](../examples/telegram/README.md#staging-checks) documents the Telegram scenarios.
 
 The standalone smoke test verified node registration and remote execution over gRPC with a document read from GridFS. This test runs without Telegram.
 

@@ -1,35 +1,56 @@
-# Sales Review Bot
+# Telegram example
 
-**Status:** This is a temporary v2 implementation. The example and staging setup need a redesign before they can serve as the supported starter. The replacement should follow the [cmd-hub boilerplate](https://github.com/yolona-oss/cmd-hub-boilerplate) layout.
+This example runs a cmd-hub gateway with the Telegram UI and a separate cmd-node. Try a greeting command with typed arguments, a counter with live controls and session persistence, or the Sales Review Bot with CSV uploads and credit billing.
 
-Sales Review Bot is a cmd-hub v2 app for monthly sales reviews in Telegram. It compares two months, shows how each channel or category contributed to the change, and estimates the impact of reducing refunds. The hub manages accounts and credits. A separate node processes the files and generates the report.
+## Start the application
 
-## Start the bot
-
-From the repository root, install the dependencies, build the stand, and create a local config.
+Run these commands from the repository root.
 
 ```fish
 pnpm install --frozen-lockfile
-pnpm --filter @cmd-hub/telegram-staging... run build
-mkdir -p staging/telegram/.local
-cp -n examples/report-bot/config.example.json staging/telegram/.local/report-bot.json
+pnpm --filter @cmd-hub/telegram-example... run build
+cp -n examples/telegram/config.example.json examples/telegram/config.json
+docker compose -f examples/telegram/compose.yaml up -d --wait
 ```
 
 Set `telegramBotToken` to a dedicated bot token and list the allowed tester IDs in `testerTelegramIds`. Add the administrator's ID to `masterTelegramIds`. To demonstrate the operator dashboard with a node already assigned, set `operatorTelegramId` to a tester's ID before the first launch.
 
 ```fish
-docker compose -f staging/telegram/compose.yaml up -d --wait
-pnpm --filter @cmd-hub/telegram-staging run start --config .local/report-bot.json
+pnpm --filter @cmd-hub/telegram-example run start
 ```
 
-Open the bot in a private chat and send `/start`. The profile uses a dedicated MongoDB database and its own node credentials. Ctrl+C stops the hub and node.
+Open the bot in a private chat and send `/start`. The hub and node use local loopback connections. Ctrl+C shuts them down. You can also run the processes in separate terminals.
+
+```fish
+# Terminal 1
+pnpm --filter @cmd-hub/telegram-example run start:hub
+
+# Terminal 2, after the hub is ready
+pnpm --filter @cmd-hub/telegram-example run start:node
+```
+
+The hub writes the local node identity to `.local/node.json`. The standalone node reads that identity without loading the Telegram token. All npm scripts above run in `examples/telegram`. Pass `--config` to select another application config or `--identity` to select another node identity for `start:node`. Use a separate bot token for staging to avoid conflicting pollers.
+
+If you already ran the Report Bot profile, copy `staging/telegram/.local/report-bot.json` into `examples/telegram/config.json`. Copy the matching `.local/report-bot-node.json` to `examples/telegram/.local/node.json` to keep its identity. The Compose project name and database settings are compatible with the earlier profile.
+
+## Starter commands
+
+Open the command examples from the Telegram home screen. `/greet` asks for a name and a style. `/counter` shows progress and offers Pause, Resume, and Saved count buttons on its run panel. Stop the run or let it finish, then open a new run to see the last count. The node writes the counter to the account session on the hub.
+
+## Project layout
+
+- [src/hub](src/hub) owns the hub entry point, configuration, command catalog, and Telegram home.
+- [src/node](src/node) owns the worker entry points, command registration, and the starter and sales handlers.
+- [src/local](src/local) handles local node provisioning and process startup for both the app and smoke checks.
+- [src/shared](src/shared) holds CLI parsing and the node identity contract.
+- [src/staging](src/staging) runs the app with temporary storage and contains focused regression scenarios.
 
 ## Customize the welcome banner
 
 The example config includes a default description and a Russian translation under `welcomeBanner`. Edit the text in your local config. The stand syncs it on startup, or you can publish it separately while the bot process is offline.
 
 ```fish
-pnpm --filter @cmd-hub/telegram-staging run banner --config .local/report-bot.json
+pnpm --filter @cmd-hub/telegram-example run banner
 ```
 
 The description appears in an empty private chat before the user presses Start. To display an image above it, select the bot in BotFather, open **Edit Description Picture**, and upload the [sample banner](assets/welcome-banner.jpg) or your own image. [Telegram bot description and media](https://core.telegram.org/bots/features#about-text-description-and-profile-media)
@@ -53,12 +74,11 @@ The input file is a UTF-8 CSV with the columns `period,channel,category,orders,r
 
 To try checkout in the Telegram test environment, enable `telegramTestEnvironment`, enter the test bot token, and add a package such as `"starsPackages": {"report": {"stars": 5, "credits": 10}}`. Open `/credits` in the chat. The sample config leaves the store empty. [Telegram test environment instructions](https://core.telegram.org/bots/webapps#using-bots-in-the-test-environment)
 
-## End-to-end check
+## Staging checks
 
 ```fish
-pnpm --filter @cmd-hub/telegram-staging run smoke --suite report-bot
+pnpm --filter @cmd-hub/telegram-example run smoke
+pnpm --filter @cmd-hub/telegram-example run smoke --suite all
 ```
 
-The check covers the free sample review, refund scenario, file upload, simulated purchase, paid run on a separate node, and the contents of the returned CSV. It uses a temporary MongoDB instance and a simulated payment provider.
-
-The node commands live in [src/index.ts](src/index.ts). The [staging profile](../../staging/telegram/src/suite.ts) brings together the menu, roles, and smoke scenario.
+The default check launches the same catalog and node commands as the live application. It runs the starter commands and checks session persistence, the sales review, a simulated payment, and a paid CSV export. Use `--suite basic`, `--suite telegram-workflows`, `--suite billing-and-credits`, or `--suite node-federation` for focused regressions. Smoke uses temporary MongoDB and local ports. Telegram credentials are only needed for the live walkthrough.

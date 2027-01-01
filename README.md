@@ -66,7 +66,7 @@ plugins/
   ui/web/          Web UI plugin.
 
 examples/
-  report-bot/      Telegram reference application with CSV reports and billing.
+  telegram/       Telegram starter with hub, node, sample services, and smoke scenarios.
 
 docs/
   deploy/README.md  First-run sequence for docker-compose, scale/kill checks.
@@ -75,7 +75,7 @@ docs/
 
 ## Getting started (operator)
 
-The [Report Bot](examples/report-bot/README.md) and Telegram staging are temporary v2 examples. The [roadmap](docs/roadmap.md#example-application-and-staging-redesign) tracks their redesign around the cmd-hub boilerplate. Use the [node deployment guide](docs/node-deployment.md) to provision your own node.
+Start the [Telegram example](examples/telegram/README.md) to try the hub, node, and sample services together. Use the [node deployment guide](docs/node-deployment.md) to provision your own node.
 
 ## Getting started (plugin author)
 

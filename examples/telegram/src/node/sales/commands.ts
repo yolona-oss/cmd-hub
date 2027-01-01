@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { BaseCommandService, CmdArg, CmdOneShot, CmdService, CmdServiceData, GlobalServiceArgs, GlobalServiceIntercom } from '@cmd-hub/common'
-import { changeReport, compareSales, comparisonCsv, CsvInputError, readCsv, readSales, readSalesCsv, readSampleSales, scenario } from './sales'
+import { changeReport, compareSales, comparisonCsv, CsvInputError, readCsv, readSales, readSalesCsv, readSampleSales, scenario } from './analysis'
 
 class ReportInput extends GlobalServiceArgs {
     @CmdArg({ description: 'Загрузите CSV или оставьте поле пустым, чтобы взять выгрузку магазина «Север».', displayHint: 'telegram:document' })

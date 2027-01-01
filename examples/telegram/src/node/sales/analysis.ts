@@ -15,7 +15,7 @@ type Change = { name: string; before: Sales; after: Sales }
 export class CsvInputError extends Error {}
 
 export async function readSampleSales(): Promise<Buffer> {
-    return readFile(path.resolve(__dirname, '../../fixtures/store.csv'))
+    return readFile(path.resolve(__dirname, '../../../../fixtures/store.csv'))
 }
 
 export function readCsv(input: Uint8Array): { columns: string; lines: string[] } {
