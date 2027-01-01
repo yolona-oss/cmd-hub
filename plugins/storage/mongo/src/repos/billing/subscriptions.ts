@@ -52,8 +52,13 @@ export class Subscriptions {
         return last?.term
     }
 
-    async pendingRenewal(orderId: string): Promise<SubscriptionPayment | undefined> {
-        return (await this.store.renewals.findOne({ _id: orderId, paymentId: { $exists: false }, cancelledAt: { $exists: false } }))?.order
+    async pendingRenewal(orderId: string, includeClaimedRetries = false): Promise<SubscriptionPayment | undefined> {
+        const renewal = await this.store.renewals.findOne({ _id: orderId })
+        if (!renewal) return
+        if (!renewal.paymentId && !renewal.cancelledAt) return renewal.order
+        if (includeClaimedRetries && renewal.order.provider === 'telegram-stars' && renewal.checkoutAttempt &&
+            (!renewal.paymentId || (renewal.excessAt && !renewal.excessRefundedAt))) return renewal.order
+        return undefined
     }
 
     async quoteRenewal(accountId: string, termId: string): Promise<RenewalQuote | undefined> {
@@ -139,8 +144,13 @@ export class Subscriptions {
         try {
             return await this.store.transaction(accountId, async session => {
                 const current = await this.store.renewals.findOne({ _id: payment.orderId }, { session })
-                if (!current || current.cancelledAt || (current.paymentReference && current.paymentReference !== payment.paymentId)) return 'mismatch'
-                if (current.paymentId) return current.paymentId === payment.paymentId ? 'duplicate' : 'mismatch'
+                if (!current || (current.paymentReference && current.paymentReference !== payment.paymentId)) return 'mismatch'
+                if (current.paymentId) {
+                    if (current.paymentId !== payment.paymentId) return 'mismatch'
+                    return current.excessAt && !current.excessRefundedAt ? 'excess' : 'duplicate'
+                }
+                const claimedStars = payment.provider === 'telegram-stars' && payment.amount.currency === 'XTR' && current.checkoutAttempt
+                if (current.cancelledAt && !claimedStars) return 'mismatch'
                 const previous = await this.store.subscriptions.findOne({ _id: this.store.key(accountId, current.priorTermId) }, { session })
                 if (!previous) return 'mismatch'
                 const { plan } = current
@@ -150,14 +160,26 @@ export class Subscriptions {
                 const overlaps = await this.store.subscriptions.findOne({
                     revokedAt: { $exists: false }, 'term.accountId': accountId, 'term.startsAt': { $lt: expiresAt }, 'term.expiresAt': { $gt: startsAt },
                 }, { session })
-                if (overlaps) return 'mismatch'
-                const key = this.store.key(payment.provider, payment.paymentId)
-                if (await this.store.paymentIds.findOne({ _id: key }, { session })) return 'mismatch'
-                try {
-                    await this.store.paymentIds.insertOne({ _id: key, orderId: payment.orderId }, { session })
-                } catch (error) {
-                    if ((error as { code?: number }).code === 11000) throw new DuplicatePaymentError()
-                    throw error
+                const sibling = {
+                    _id: { $ne: current._id }, 'order.accountId': accountId, priorTermId: current.priorTermId,
+                    cancelledAt: { $exists: false }, revokedAt: { $exists: false },
+                }
+                const replacement = current.cancelledAt && await this.store.renewals.findOne(sibling, { session })
+                const conflict = overlaps || previous.revokedAt || replacement?.paymentId ||
+                    (replacement && (replacement.order.provider !== payment.provider || replacement.paymentReference))
+                if (conflict && !claimedStars) return 'mismatch'
+                const result = await this.store.claimPayment(accountId, payment, session)
+                const paymentId = payment.paymentId
+                if (conflict || result === 'refunded') {
+                    // Hold an extra receipt outside earned revenue. There is no term
+                    // to revoke, and a verified refund closes this liability directly.
+                    await this.store.renewals.updateOne({ _id: current._id }, { $set: {
+                        paymentId, excessAt: now, cancelledAt: now, ...(result === 'refunded' && { excessRefundedAt: now }),
+                    } }, { session })
+                    return result === 'refunded' ? 'refunded' : 'excess'
+                }
+                if (replacement) {
+                    await this.store.renewals.updateOne({ _id: replacement._id }, { $set: { cancelledAt: now } }, { session })
                 }
                 const term: SubscriptionTerm = {
                     id: payment.orderId, accountId, planId: plan.id, planVersion: plan.version,
@@ -168,7 +190,7 @@ export class Subscriptions {
                     _id: this.store.key(accountId, term.id), term, remaining: plan.allowance,
                     rollover: { priorTermId: previous._id, cap: plan.rolloverCap },
                 }, { session })
-                await this.store.renewals.updateOne({ _id: payment.orderId }, { $set: { paymentId: payment.paymentId, paidAt: now } }, { session })
+                await this.store.renewals.updateOne({ _id: payment.orderId }, { $set: { paymentId, paidAt: now }, $unset: { cancelledAt: 1 } }, { session })
                 return 'fulfilled'
             })
         } catch (error) {

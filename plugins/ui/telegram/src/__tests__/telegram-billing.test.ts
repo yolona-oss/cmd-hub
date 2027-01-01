@@ -72,3 +72,61 @@ it('recovers a paid renewal from history without sending a second invoice', asyn
     expect(createInvoiceLink).not.toHaveBeenCalled()
     expect(reply).toHaveBeenLastCalledWith(expect.stringContaining('payment was found'))
 })
+
+it.each([undefined, 'review'] as const)('handles a second renewal receipt in %s mode', async mode => {
+    const on = jest.fn()
+    const callApi = jest.fn(async () => true)
+    const bot = { command: jest.fn(), action: jest.fn(), on, telegram: { callApi } } as unknown as Telegraf<TgContext>
+    const accountId = 'account:payer'
+    const reportStarsRefund = jest.fn()
+    const claimExcessRefund = jest.fn(async () => true)
+    const ledger = {
+        pendingPurchase: jest.fn(), pendingRenewal: async () => ({ accountId }),
+        fulfillRenewal: async () => 'excess', claimExcessRefund, reportStarsRefund,
+    } as unknown as BillingLedger
+    setupTelegramBilling(bot, ledger, {}, async () => ({ accountId, active: true }), mode)
+    const handler = on.mock.calls.find(([event]) => event === 'message')![1]
+    const receipt = { currency: 'XTR', total_amount: 12, invoice_payload: 'second', telegram_payment_charge_id: 'charge' }
+    const reply = jest.fn()
+    await handler({ from: { id: 7 }, message: { successful_payment: receipt }, reply })
+    if (mode === 'review') {
+        expect(claimExcessRefund).not.toHaveBeenCalled()
+        expect(callApi).not.toHaveBeenCalled()
+        expect(reportStarsRefund).not.toHaveBeenCalled()
+        expect(reply).toHaveBeenCalledWith(expect.stringContaining('pending'))
+    } else {
+        expect(callApi).toHaveBeenCalledWith('refundStarPayment', {
+            user_id: 7, telegram_payment_charge_id: 'charge',
+        }, expect.anything())
+        expect(reply).toHaveBeenCalledWith(expect.stringContaining('refunded'))
+        expect(reportStarsRefund).toHaveBeenCalledWith(accountId, 'charge', 12, 'second')
+    }
+    await handler({ from: { id: 7 }, message: { refunded_payment: { ...receipt, invoice_payload: undefined } } })
+    expect(reportStarsRefund).toHaveBeenLastCalledWith(accountId, 'charge', 12, undefined)
+})
+
+it('keeps an uncertain refund open and accepts a later provider confirmation from history', async () => {
+    const command = jest.fn()
+    const source = { type: 'user', transaction_type: 'invoice_payment', invoice_payload: 'extra', user: { id: 8 } }
+    const callApi = jest.fn()
+        .mockResolvedValueOnce({ transactions: [{ id: 'charge', amount: 12, source }] })
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockResolvedValueOnce({ transactions: [{ id: 'charge', amount: -12, receiver: source }] })
+    const bot = { command, action: jest.fn(), on: jest.fn(), telegram: { callApi } } as unknown as Telegraf<TgContext>
+    const reportStarsRefund = jest.fn()
+    const accountId = 'account:payer'
+    const ledger = {
+        pendingPurchase: jest.fn(), pendingRenewal: async () => ({
+            accountId, provider: 'telegram-stars', amount: { units: 12, currency: 'XTR' },
+        }),
+        fulfillRenewal: async () => 'excess', claimExcessRefund: async () => true, reportStarsRefund,
+    } as unknown as BillingLedger
+    setupTelegramBilling(bot, ledger, {}, async () => ({ accountId, active: true }))
+    const reconcile = command.mock.calls.find(([name]) => name === 'credits_reconcile')![1]
+    const ctx = { chat: { type: 'private' }, from: { id: 8 }, payload: '', reply: jest.fn() }
+    await reconcile(ctx)
+    expect(callApi.mock.calls[1][0]).toBe('refundStarPayment')
+    expect(reportStarsRefund).not.toHaveBeenCalled()
+    await reconcile(ctx)
+    expect(reportStarsRefund).toHaveBeenCalledWith(accountId, 'charge', 12, 'extra')
+})

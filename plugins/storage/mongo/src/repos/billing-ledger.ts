@@ -85,6 +85,18 @@ export class MongoBillingLedger implements BillingLedger {
         return this.refunds.reverseGrant(accountId, grantId, approveUsed)
     }
 
+    reportStarsRefund(accountId: string, paymentId: string, units: number, orderId?: string) {
+        return this.refunds.reportStarsRefund(accountId, paymentId, units, orderId)
+    }
+
+    claimExcessRefund(accountId: string, payment: ConfirmedPayment) {
+        return this.refunds.claimExcessRefund(accountId, payment)
+    }
+
+    pendingExcessPayments(accountId?: string) {
+        return this.refunds.pendingExcessPayments(accountId)
+    }
+
     pendingRefunds(orderId?: string): ReturnType<BillingLedger['pendingRefunds']> {
         return this.refunds.pendingRefunds(orderId)
     }
@@ -153,8 +165,8 @@ export class MongoBillingLedger implements BillingLedger {
         return this.subscriptions.latestSubscription(accountId)
     }
 
-    pendingRenewal(orderId: string): Promise<SubscriptionPayment | undefined> {
-        return this.subscriptions.pendingRenewal(orderId)
+    pendingRenewal(orderId: string, includeClaimedRetries = false): Promise<SubscriptionPayment | undefined> {
+        return this.subscriptions.pendingRenewal(orderId, includeClaimedRetries)
     }
 
     quoteRenewal(accountId: string, termId: string): Promise<RenewalQuote | undefined> {

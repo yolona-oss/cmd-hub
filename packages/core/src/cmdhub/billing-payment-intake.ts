@@ -1,6 +1,6 @@
 import type { BillingLedger, CreditPurchase, CreditReversal, PaymentProvider, SubscriptionPayment } from '@cmd-hub/common'
 
-export type PaymentReconciliation = 'pending' | 'fulfilled' | 'duplicate' | 'mismatch' | 'canceled'
+export type PaymentReconciliation = 'pending' | 'fulfilled' | 'duplicate' | 'mismatch' | 'canceled' | 'refunded' | 'excess'
 
 export class BillingPaymentIntake<Input> {
     constructor(private readonly ledger: BillingLedger, private readonly provider: PaymentProvider<Input>) {}
