@@ -1,6 +1,6 @@
 import 'reflect-metadata'
 import { setTimeout as delay } from 'node:timers/promises'
-import { CAP_OperatorTransferProvider, CAP_ManagerRepo, CmdArgumentProxy, accountPrincipalKey, argBranch, requireCap, type BaseUIContext, type FileHandle, type IUI } from '@cmd-hub/common'
+import { CAP_BillingLedger, CAP_OperatorStatements, CAP_OperatorTransferProvider, CAP_ManagerRepo, CmdArgumentProxy, accountPrincipalKey, argBranch, requireCap, type BaseUIContext, type FileHandle, type IUI } from '@cmd-hub/common'
 import { CAP_InvocationSessionSeeder, CAP_RemoteCmdInvoker, CmdDispatcher, type CmdHubApp } from '@cmd-hub/core'
 import { TelegramUI } from '@cmd-hub/ui-telegram'
 import { applicationProfile } from '../hub/catalog'
@@ -8,6 +8,7 @@ import { argument } from '../shared/cli'
 import { createHub, type HubProfile } from '../hub/app'
 import { provisionNode } from '../local/provision'
 import { withLocalHub } from '../local/launcher'
+import { verifyPaymentRecovery, verifyPayoutRecovery } from './payment-recovery'
 import { loadScenario, scenarioNames } from './scenarios'
 
 function installFederationFixtures(hub: CmdHubApp) {
@@ -117,6 +118,11 @@ async function smoke(name: string) {
                         }, ctx, ui)
                     },
                 })
+                if (suite.federationSmoke) {
+                    await verifyPaymentRecovery(requireCap(hub, CAP_BillingLedger))
+                    await verifyPayoutRecovery(requireCap(hub, CAP_OperatorStatements))
+                    console.log('Payment recovery passed with simulated YooKassa responses.')
+                }
             } else {
                 console.log('Staging smoke passed: the hub and node started and registered.')
             }

@@ -129,6 +129,8 @@ pnpm --filter @cmd-hub/telegram-example... run build
 node --env-file=.local/yookassa-payouts.test.env examples/telegram/build/src/staging/payout-sandbox.js
 ```
 
-This opt-in check uses temporary MongoDB and requires an enabled test gateway. It exercises approval, caps, currency, successful and canceled payouts, lost responses, delayed status visibility, restart and reconciliation. The regular federation smoke uses a fake provider.
+This opt-in check uses temporary MongoDB and requires an enabled test gateway. It exercises approval, caps, currency, successful and canceled payouts, lost responses, delayed status visibility, a failed settlement write, restart and reconciliation.
+
+For offline recovery checks, use `pnpm --filter @cmd-hub/telegram-example run smoke --suite node-federation` after building. The smoke uses simulated YooKassa responses and temporary MongoDB. It covers duplicate purchases and partial refunds, competing payout workers, HTTP failures, malformed responses, credential rotation, gateway changes, amount limits and pending card payouts.
 
 Before live use, verify onboarding and limits with the provider and explicitly select live credentials and mode. To roll back, disable automatic payouts, stop workers and reconcile outstanding transfers against the original gateway before any manual payment. The adapter retries the same transfer ID for less than 23 hours from reservation, within [YooKassa’s 24-hour window](https://yookassa.ru/developers/using-api/interaction-format). It polls known references and searches by transfer metadata after the retry window. Unresolved or ambiguous results stay reserved. Never issue a replacement just because a lookup is empty.

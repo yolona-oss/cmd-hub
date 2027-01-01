@@ -38,13 +38,23 @@ async function verify(connection: MongooseStorageConnection) {
         } else if (String(url).includes('/payouts/')) polls++
         return response
     }
+    let failSettlement = true
+    class FaultInjectingStore extends MongoOperatorStatements {
+        override async finishTransfer(...args: Parameters<MongoOperatorStatements['finishTransfer']>) {
+            if (failSettlement && args[1].status === 'paid') {
+                failSettlement = false
+                throw new Error('Simulated settlement write failure')
+            }
+            await super.finishTransfer(...args)
+        }
+    }
     async function restart() {
         const gateway = await yooKassaPayouts(credentials, observed)
         const provider = configurePayouts(gateway, operatorSettlementSchema.parse({
             automaticPayouts: true, settlementCurrency: 'RUB',
             payoutPolicy: { provider: gateway.id, senderCountry: 'RU', recipients: { RU: ['wallet', 'card'] }, opaqueOnly: false },
         }))
-        const store = new MongoOperatorStatements(connection.connection)
+        const store = new FaultInjectingStore(connection.connection)
         return { store, provider, payouts: new OperatorAutoPayout(store, provider) }
     }
     let { store, provider, payouts } = await restart()
@@ -84,7 +94,14 @@ async function verify(connection: MongooseStorageConnection) {
         }
         for (let n = 1; status === 'pending' && n <= 8; n++) {
             await delay(n * 1000)
-            status = await payouts.processApproved(manager, 'RUB')
+            try {
+                status = await payouts.processApproved(manager, 'RUB')
+            } catch (error) {
+                if (!(error instanceof Error && error.message === 'Simulated settlement write failure')) throw error
+                assert.equal((await store.listForOperator(manager))[0].state, 'processing')
+                assert.equal(await store.recordManualPayout(manager, 'RUB', 'duplicate', String(amount)), undefined)
+                ;({ store, payouts } = await restart())
+            }
         }
         assert.equal(status, manager === 'cancel' ? 'rejected' : 'paid')
         console.log(manager, status)
@@ -106,7 +123,8 @@ async function verify(connection: MongooseStorageConnection) {
             await delay(5000)
         }
     }
-    assert(polls >= 2)
+    assert(!failSettlement)
+    assert(polls >= 3)
     console.log(`YooKassa sandbox passed with ${cases.length} distinct payouts and ${polls} lookups`)
 }
 

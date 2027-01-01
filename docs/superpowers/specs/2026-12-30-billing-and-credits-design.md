@@ -143,3 +143,16 @@ The workspace build and focused MongoDB, Telegram and core checks passed. Tests 
 The concurrency tests sent 32 deliveries of one payment, raced 32 reservations against a finite balance and competed capture against release. Another test interrupted 48 simultaneous remote runs and verified that only runs before their billing checkpoint retried on a second provider. These are deterministic regression scenarios with simulated failures.
 
 A clean local install with pnpm 10.33.0 passed the workspace build, 578 tests across 107 suites, dependency checks and six isolated Telegram smoke scenarios. The [workspace workflow](../../../.github/workflows/ci.yml) runs the same commands for pushes and pull requests targeting `dev` and `main`.
+
+## YooKassa recovery checks, 2027-01-01
+
+| Exercise | Environment | Observed result |
+|---|---|---|
+| Incoming checkout, interrupted lookup, recovery poll and payment replay | Simulated merchant responses, temporary MongoDB | The failed lookup granted nothing. Polling granted 12 credits once. |
+| Partial refund replay and review | Simulated merchant responses, temporary MongoDB | A 25-kopeck refund on a 100-kopeck order produced one review. Approval reversed three credits and left nine. |
+| Malformed identifiers, numeric amounts, contradictory cancellation and paid flags | Simulated merchant responses | Unverified payment details stay pending. Invalid refunds cannot reverse credits. |
+| Concurrent initial reservations and an aborted settlement transaction | Temporary MongoDB replica set | Both workers reserved the same ID. Rollback preserved the provider reference and blocked manual duplication. The retry settled once. |
+| Two payout workers, rotated credentials, gateway replacement and HTTP failures | Simulated payout responses, temporary MongoDB | Retries used the original body and key. Changing the gateway could not take over a reservation. |
+| Wallet settlement and cancellation | YooKassa test gateway, temporary MongoDB | After a simulated lost response, delayed status and failed settlement write, polling the original payout recovered payment. A separate canceled payout returned to manual mode. |
+
+Run the [federation smoke and payout sandbox](../../../examples/telegram/README.md#sandbox-verification) separately. The merchant test shop and isolated HTTPS callback remain unverified. The test payout gateway exercises outgoing transfers only.
