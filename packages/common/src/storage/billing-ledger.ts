@@ -39,7 +39,7 @@ export interface RenewalQuote {
     requiresConsent: boolean
 }
 
-export type CreditReversal = { status: 'reversed'; credits: number } | { status: 'review' | 'missing' }
+export type CreditReversal = { status: 'reversed'; credits: number; renewal?: 'revoked' | 'retained' } | { status: 'review' | 'missing' }
 
 export interface RunPrice {
     command: string
@@ -107,7 +107,7 @@ export interface BillingLedger {
     createPurchase(purchase: CreditPurchase): Promise<CreditPurchase>
     fulfillPurchase(confirmation: ConfirmedPayment): Promise<'fulfilled' | 'duplicate' | 'mismatch'>
     reverseGrant(accountId: string, grantId: string, approveUsed?: boolean): Promise<CreditReversal>
-    pendingRefunds(orderId?: string): Promise<Array<{ orderId: string; provider: string; amount: PaymentAmount; kind: 'refund' | 'chargeback'; partial?: boolean }>>
+    pendingRefunds(orderId?: string): Promise<Array<{ orderId: string; provider: string; amount: PaymentAmount; kind: 'refund' | 'chargeback'; partial?: boolean; renewal?: boolean }>>
     reportChargeback(orderId: string, providerReference: string): Promise<CreditReversal>
     reportPaymentRefund(refund: ConfirmedRefund): Promise<CreditReversal>
     reportRefund(confirmation: ConfirmedPayment, kind?: 'refund' | 'chargeback'): Promise<CreditReversal>

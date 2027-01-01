@@ -12,6 +12,7 @@ interface GrantRecord extends CreditGrant {
 }
 
 interface SubscriptionRecord {
+    revokedAt?: Date
     _id: string
     term: SubscriptionTerm
     remaining: number | null
@@ -37,6 +38,10 @@ interface PurchaseRecord extends CreditPurchase {
 }
 
 interface RenewalRecord {
+    verifiedRefundUnits?: number
+    reviewedRefundUnits?: number
+    refundKind?: 'refund' | 'chargeback'
+    revokedAt?: Date
     _id: string
     order: SubscriptionPayment
     priorTermId: string
@@ -390,13 +395,85 @@ export class MongoBillingLedger implements BillingLedger {
                 { $ifNull: ['$verifiedRefundUnits', 0] }, { $ifNull: ['$reviewedPartialUnits', 0] },
             ] } }],
         }).sort({ refundReportedAt: 1 }).limit(50).toArray()
-        return orders.map(order => {
+        const renewals = await this.renewals.find({
+            ...(orderId && { _id: orderId }),
+            verifiedRefundUnits: { $gt: 0 },
+            $expr: { $gt: ['$verifiedRefundUnits', { $ifNull: ['$reviewedRefundUnits', 0] }] },
+        }).sort({ paidAt: 1 }).limit(50).toArray()
+        const purchases = orders.map(order => {
             const units = order.verifiedRefundUnits ?? order.amount.units
             return {
                 orderId: order.id, provider: order.provider, amount: { ...order.amount, units },
                 kind: order.refundKind ?? 'refund',
                 ...(units < order.amount.units && { partial: true }),
             }
+        })
+        return [...purchases, ...renewals.map(({ order, verifiedRefundUnits, refundKind }) => ({
+            orderId: order.id, provider: order.provider, renewal: true,
+            amount: { ...order.amount, units: verifiedRefundUnits! }, kind: refundKind ?? 'refund' as const,
+            ...(verifiedRefundUnits! < order.amount.units && { partial: true }),
+        }))]
+    }
+
+    private async reportRenewalRefund(
+        payment: ConfirmedPayment, refund?: ConfirmedRefund, kind: 'refund' | 'chargeback' = 'refund',
+    ): Promise<CreditReversal> {
+        if (!payment.paymentId) return { status: 'missing' }
+        const filter = {
+            _id: payment.orderId, paymentId: payment.paymentId, 'order.provider': payment.provider,
+            'order.amount.currency': payment.amount.currency, 'order.amount.units': payment.amount.units,
+        }
+        const renewal = await this.renewals.findOne(filter)
+        if (!renewal) return { status: 'missing' }
+        return this.transaction(renewal.order.accountId, async session => {
+            const current = await this.renewals.findOne(filter, { session })
+            if (!current) return { status: 'missing' }
+            const total = current.verifiedRefundUnits ?? 0
+            // A full-payment notification has no separate refund ID. Keep its key
+            // distinct from provider-issued refund IDs and book only the remainder.
+            const _id = refund ? this.key(payment.provider, refund.refundId)
+                : JSON.stringify([payment.provider, 'full', payment.paymentId])
+            const existing = await this.paymentRefunds.findOne({ _id }, { session })
+            if (existing && (existing.payment.orderId !== current._id ||
+                existing.payment.paymentId !== payment.paymentId ||
+                (refund && existing.amount.units !== refund.amount.units))) return { status: 'missing' }
+            if (existing || total === payment.amount.units) {
+                if (current.reviewedRefundUnits !== total) return { status: 'review' }
+                return { status: 'reversed', credits: 0, renewal: current.revokedAt ? 'revoked' : 'retained' }
+            }
+            const amount = refund?.amount ?? { ...payment.amount, units: payment.amount.units - total }
+            const next = total + amount.units
+            if (next > payment.amount.units) return { status: 'missing' }
+            await this.paymentRefunds.insertOne({
+                _id, refundId: refund?.refundId ?? payment.paymentId, amount, payment, at: this.now(),
+            }, { session })
+            await this.renewals.updateOne(filter, { $set: { verifiedRefundUnits: next, refundKind: kind } }, { session })
+            return { status: 'review' }
+        })
+    }
+
+    private async approveRenewalRefund(orderId: string, expectedUnits?: number): Promise<CreditReversal> {
+        const renewal = await this.renewals.findOne({ _id: orderId }, { session: adminTransaction.getStore() })
+        if (!renewal) return { status: 'missing' }
+        const { accountId } = renewal.order
+        return this.transaction(accountId, async session => {
+            const current = await this.renewals.findOne({ _id: orderId }, { session })
+            const units = current?.verifiedRefundUnits
+            if (!current || !units || (expectedUnits !== undefined && expectedUnits !== units)) return { status: 'missing' }
+            const full = units === current.order.amount.units
+            if (current.reviewedRefundUnits !== units) {
+                const revokedAt = this.now()
+                if (full) {
+                    const term = await this.subscriptions.updateOne(
+                        { _id: this.key(accountId, orderId) }, { $set: { revokedAt } }, { session },
+                    )
+                    if (!term.matchedCount) throw new Error('Refunded subscription term is missing')
+                }
+                await this.renewals.updateOne({ _id: orderId }, {
+                    $set: { reviewedRefundUnits: units, ...(full && { revokedAt }) },
+                }, { session })
+            }
+            return { status: 'reversed', credits: 0, renewal: full ? 'revoked' : 'retained' }
         })
     }
 
@@ -408,7 +485,7 @@ export class MongoBillingLedger implements BillingLedger {
             _id: payment.orderId, provider: payment.provider, 'confirmation.paymentId': payment.paymentId,
             'amount.currency': payment.amount.currency, 'amount.units': payment.amount.units,
         })
-        if (!purchase) return { status: 'missing' }
+        if (!purchase) return this.reportRenewalRefund(payment, refund)
 
         const recorded = await this.transaction(purchase.accountId, async session => {
             const current = await this.purchases.findOne({ _id: purchase.id }, { session })
@@ -484,7 +561,7 @@ export class MongoBillingLedger implements BillingLedger {
             _id: confirmation.orderId, provider: confirmation.provider, 'confirmation.paymentId': confirmation.paymentId,
             'amount.currency': confirmation.amount.currency, 'amount.units': confirmation.amount.units,
         })
-        if (!order) return { status: 'missing' }
+        if (!order) return this.reportRenewalRefund(confirmation, undefined, kind)
         await this.purchases.updateOne(
             { _id: order._id, refundReportedAt: { $exists: false } }, { $set: { refundReportedAt: this.now(), refundKind: kind } },
         )
@@ -536,7 +613,7 @@ export class MongoBillingLedger implements BillingLedger {
 
     async approveReportedRefund(orderId: string, expectedUnits?: number): Promise<CreditReversal> {
         const order = await this.purchases.findOne({ _id: orderId }, { session: adminTransaction.getStore() })
-        if (!order) return { status: 'missing' }
+        if (!order) return this.approveRenewalRefund(orderId, expectedUnits)
         if (order.refundReportedAt && (expectedUnits === undefined || order.amount.units === expectedUnits)) {
             return this.reversePurchase(orderId, 'approve')
         }
@@ -558,11 +635,11 @@ export class MongoBillingLedger implements BillingLedger {
             return await session.withTransaction(async () => {
                 const now = this.now()
                 const subscription = await this.subscriptions.findOne({
-                    'term.accountId': accountId, 'term.startsAt': { $lte: now }, 'term.expiresAt': { $gt: now },
+                    revokedAt: { $exists: false }, 'term.accountId': accountId, 'term.startsAt': { $lte: now }, 'term.expiresAt': { $gt: now },
                 }, { session })
                 let allowance = subscription?.remaining === null ? Infinity : subscription?.remaining ?? 0
                 if (subscription?.rollover && subscription.remaining !== null) {
-                    const prior = await this.subscriptions.findOne({ _id: subscription.rollover.priorTermId }, { session })
+                    const prior = await this.subscriptions.findOne({ _id: subscription.rollover.priorTermId, revokedAt: { $exists: false } }, { session })
                     allowance += Math.min(subscription.rollover.cap, prior?.remaining ?? 0)
                 }
                 const grants = await this.grants.find(this.usable(accountId), { session }).toArray()
@@ -590,6 +667,7 @@ export class MongoBillingLedger implements BillingLedger {
     async activeSubscribers(): Promise<string[]> {
         const now = this.now()
         return this.subscriptions.distinct('term.accountId', {
+            revokedAt: { $exists: false },
             'term.startsAt': { $lte: now }, 'term.expiresAt': { $gt: now },
         }) as Promise<string[]>
     }
@@ -682,7 +760,7 @@ export class MongoBillingLedger implements BillingLedger {
     }
 
     async latestSubscription(accountId: string): Promise<SubscriptionTerm | undefined> {
-        const last = await this.subscriptions.find({ 'term.accountId': accountId })
+        const last = await this.subscriptions.find({ 'term.accountId': accountId, revokedAt: { $exists: false } })
             .sort({ 'term.expiresAt': -1 }).limit(1).next()
         return last?.term
     }
@@ -697,7 +775,7 @@ export class MongoBillingLedger implements BillingLedger {
 
     private async readRenewalQuote(accountId: string, termId: string, session?: mongo.ClientSession): Promise<RenewalQuote | undefined> {
         const previous = await this.subscriptions.findOne({ _id: this.key(accountId, termId) }, { session })
-        if (!previous || await this.archivedPlans.findOne({ _id: previous.term.planId }, { session })) return undefined
+        if (!previous || previous.revokedAt || await this.archivedPlans.findOne({ _id: previous.term.planId }, { session })) return undefined
         const planVersion = await this.plans.find({ id: previous.term.planId, version: { $gte: previous.term.planVersion } }, { session })
             .sort({ version: -1 }).limit(1).next()
         if (!planVersion) return undefined
@@ -715,7 +793,7 @@ export class MongoBillingLedger implements BillingLedger {
         return this.transaction(accountId, async session => {
             const current = await this.readRenewalQuote(accountId, quote.termId, session)
             if (!current || !isDeepStrictEqual(current, quote)) throw new Error('Renewal quote has changed')
-            const existing = await this.renewals.findOne({ 'order.accountId': accountId, priorTermId: quote.termId, cancelledAt: { $exists: false } }, { session })
+            const existing = await this.renewals.findOne({ 'order.accountId': accountId, priorTermId: quote.termId, revokedAt: { $exists: false }, cancelledAt: { $exists: false } }, { session })
             if (existing) {
                 if (existing.paymentId || existing.order.provider !== provider || !isDeepStrictEqual(existing.plan, quote.plan)) {
                     throw new Error('This term already has a renewal order')
@@ -744,7 +822,7 @@ export class MongoBillingLedger implements BillingLedger {
                 const startsAt = previous.term.expiresAt > now ? previous.term.expiresAt : now
                 const expiresAt = new Date(startsAt.getTime() + plan.durationDays * 86400_000)
                 const overlaps = await this.subscriptions.findOne({
-                    'term.accountId': accountId, 'term.startsAt': { $lt: expiresAt }, 'term.expiresAt': { $gt: startsAt },
+                    revokedAt: { $exists: false }, 'term.accountId': accountId, 'term.startsAt': { $lt: expiresAt }, 'term.expiresAt': { $gt: startsAt },
                 }, { session })
                 if (overlaps) return 'mismatch'
                 const key = this.key(payment.provider, payment.paymentId)
@@ -790,7 +868,7 @@ export class MongoBillingLedger implements BillingLedger {
                 return
             }
             const overlapping = await this.subscriptions.findOne({
-                'term.accountId': term.accountId,
+                revokedAt: { $exists: false }, 'term.accountId': term.accountId,
                 'term.startsAt': { $lt: term.expiresAt },
                 'term.expiresAt': { $gt: term.startsAt },
             }, { session })
@@ -811,14 +889,14 @@ export class MongoBillingLedger implements BillingLedger {
             if (pricing) {
                 const now = this.now()
                 const subscription = await this.subscriptions.findOne({
-                    'term.accountId': accountId,
+                    revokedAt: { $exists: false }, 'term.accountId': accountId,
                     'term.startsAt': { $lte: now },
                     'term.expiresAt': { $gt: now },
                     $or: [{ 'term.eligibleCommands': { $exists: false } }, { 'term.eligibleCommands': pricing.command }],
                 }, { session })
                 let allowance = subscription?.remaining ?? 0
                 if (subscription?.rollover && subscription.remaining !== null) {
-                    const prior = await this.subscriptions.findOne({ _id: subscription.rollover.priorTermId }, { session })
+                    const prior = await this.subscriptions.findOne({ _id: subscription.rollover.priorTermId, revokedAt: { $exists: false } }, { session })
                     allowance += Math.min(subscription.rollover.cap, prior?.remaining ?? 0)
                 }
                 if (subscription && (subscription.remaining === null || allowance > 0)) {

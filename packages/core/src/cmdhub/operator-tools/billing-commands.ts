@@ -98,7 +98,7 @@ export function registerBillingCommands({ dispatcher, authorized, deps, stage }:
             if (!await authorized(ctx, ui.ContextType())) return
             const cases = await deps().ledger?.pendingRefunds() ?? []
             await ctx.reply(cases.slice(0, 20).map(item =>
-                `${item.orderId} · ${item.partial ? 'partial refund' : item.kind} · ${item.provider} · ${item.amount.units} ${item.amount.currency}`,
+                `${item.orderId} · ${item.renewal ? 'renewal ' : ''}${item.partial ? 'partial refund' : item.kind} · ${item.provider} · ${item.amount.units} ${item.amount.currency}`,
             ).join('\n') || 'No refunds awaiting review.')
         },
     })

@@ -147,6 +147,7 @@ export class OperatorTools {
                 await ctx.reply([oper, target, reason, oper === 'credit-correct' ? `Credits: ${credits}` : undefined,
                     oper === 'node-commands' ? `Allowed commands: ${list}` : undefined,
                     oper === 'chargeback-report' ? `Verified provider case: ${providerCase}` : undefined,
+                    refund?.renewal ? (refund.partial ? 'Keep the partially refunded term active.' : 'Revoke the fully refunded renewal term.') : undefined,
                     refund ? `Confirmed refund amount: ${refund.amount.units} ${refund.amount.currency} minor units` : undefined,
                     `Confirm within five minutes with /admin_confirm ${code}`].filter(Boolean).join('\n'))
             },
@@ -295,6 +296,7 @@ export class OperatorTools {
         }
         if (oper === 'refund-approve') {
             const result = await this.deps.ledger?.approveReportedRefund(target, entry.refundUnits)
+            if (result?.status === 'reversed' && result.renewal) return { before: 'renewal under review', after: result.renewal }
             return result?.status === 'reversed' ? { before: null, after: result.credits } : undefined
         }
         if (oper === 'operator-approve' || oper === 'operator-reject') {
