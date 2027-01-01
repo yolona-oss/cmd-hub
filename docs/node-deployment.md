@@ -1,312 +1,159 @@
-# Full node deployment walkthrough
+# Deploy a hub and a node with mutual TLS
 
-End-to-end procedure to bring up a federated cmd-hub stack: one hub gateway plus N execution nodes, talking gRPC over the same MongoDB. Each node identifies itself with a CA-signed cert and a bcrypt-hashed token.
+[Documentation](README.md) · [Provisioning CLI](reference/cli.md) · [Troubleshooting](#troubleshooting)
 
-This guide is the operational counterpart to [`cli.md`](./cli.md) (CLI reference) and [`../examples/README.md`](../examples/README.md) (run-mode overview).
+Use this guide to provision one worker for an application you control. The [Telegram starter](../examples/telegram/README.md) creates a disposable local identity and uses insecure loopback connections. Its launcher is for development. For a network deployment, wire the settings below into your own hub and node entry points.
 
-## Topology
+> **Upgrading from v1?** Complete the [identity migration rehearsal](identity-migration.md) before connecting new processes to the database.
 
-```
-              ┌────────────────────────────┐
-   user ───►  │ cmd-hub  (ui-app)          │
-              │   :50051  gRPC server      │
-              │   :8081   GridFS upload    │
-              └─────────────┬──────────────┘
-                            │ gRPC (Register, Heartbeat, Invoke)
-                            ▼
-              ┌────────────────────────────┐
-              │ cmd-node (scraper-node)    │
-              │   :50061  gRPC server      │
-              └─────────────┬──────────────┘
-                            │
-                            ▼
-              ┌────────────────────────────┐
-              │ MongoDB (shared, host)     │
-              └────────────────────────────┘
-```
+## Plan the connections
 
-Both processes connect to the **same MongoDB database**. This is essential, not incidental: the hub writes `manager` / `account` records when users authenticate; the node reads those same records via `MongoServiceStore` when servicing commands ("manager not found for userId=…" errors mean the node is pointed at a different DB than the hub). The shared DB also holds `node_records` (federation registry), system/user `config_*` blobs, and `cmd_alias` / `pending_delete` housekeeping. The example configs use `mongodb://127.0.0.1:27017/cmd-hub` for both.
+| Caller | Destination | Purpose |
+| --- | --- | --- |
+| Node | Hub gRPC listener, e.g. `hub.example.org:50051` | Registration, heartbeats and write grants |
+| Hub | Node invocation listener, e.g. `10.0.0.6:50061` | Argument checks, execution and control |
+| Node | Hub's GridFS upload URL if used | Deliver output files under a write grant |
+| Hub and provisioning tool | Same registry database | Verify the node identity and lifecycle state |
 
-## Prerequisites
+Allow both gRPC directions. The hub dials the address that the node advertises from `invokeServer.bindAddress`. Choose a reachable interface on the node. Loopback only works on the same host. The upload endpoint is a separate HTTP service. Use a protected HTTPS endpoint when crossing hosts.
 
-- Node 20+
-- MongoDB 7+ on `127.0.0.1:27017` (no auth, default port)
-- Ollama on `127.0.0.1:11434` with `qwen2.5:7b` pulled — only if you want the AI-agent scraper source
-- A Telegram bot token
+The worker does not need the hub's MongoDB credentials for ordinary one-shots or [hub-managed sessions](operations/federation.md#share-service-state). Review any legacy service that still opens its own database.
 
-## Step 1 — install + build
+## 1. Build the provisioning tool
 
-```bash
-pnpm install
+Run the Fish commands in the same shell from the repository root with Node.js 24 and pnpm 10.33.0. The CLI is built from source.
+
+```fish
+pnpm install --frozen-lockfile
 pnpm run build
+set -l cli packages/cli/build/src/index.js
+set -lx CMDHUB_STORAGE "$PWD/plugins/storage/mongo/build/src/driver.js"
+node $cli --help
 ```
 
-This builds every workspace package, including the `cmd-hub` CLI binary at `packages/cli/build/src/index.js`.
+The CLI loads a module with a `bootstrap` function. The built [MongoDB driver](../plugins/storage/mongo/src/driver.ts) supplies that entry point. The package root exports the application middleware.
 
-## Step 2 — generate the CA
+## 2. Issue certificates
 
-The CA is the trust anchor for hub↔node mTLS. Run once per deployment.
+Start in a new private directory on the provisioning host. Reuse an existing deployment's CA if one exists. Only run `ca-init` for a new deployment.
 
-```bash
-mkdir -p .local
-npx cmd-hub ca-init \
-  --key  .local/ca.key \
-  --cert .local/ca.crt
+```fish
+mkdir -m 700 -p .local/provision
+node $cli ca-init --key .local/provision/ca.key --cert .local/provision/ca.crt
+node $cli hub-cert --ca-key .local/provision/ca.key --ca-cert .local/provision/ca.crt \
+    --out-dir .local/provision/hub --host hub.example.org 10.0.0.5
 ```
 
-Outputs `.local/ca.{key,crt}`. The `.local/` directory is gitignored.
+Replace the example hosts with names and addresses for the hub certificate. Keep the printed hub `fingerprint` for every node's `invokeServer.hubCertFingerprint`. The hub uses the same certificate to receive registrations and to call nodes.
 
-**Treat `.local/ca.key` like a root password.** Anyone with this file can mint nodes that the hub will trust. Move it offline once provisioning is finished, or — at minimum — make sure it's outside any container image and any backup that touches the network.
+## 3. Provision and approve the worker
 
-## Step 2b — issue the hub certificate
-
-The hub uses one certificate both to serve node → hub calls and to authenticate itself when it dials nodes back. List every DNS name or IP nodes use to reach the hub:
-
-```bash
-npx cmd-hub hub-cert \
-  --ca-key  .local/ca.key \
-  --ca-cert .local/ca.crt \
-  --out-dir .local/hub \
-  --host hub.example.com 10.0.0.5
-```
-
-This writes `.local/hub/hub.{key,crt}` and prints the hub cert's `fingerprint`. Every node needs that fingerprint as `invokeServer.hubCertFingerprint`: a node accepts invoke calls only from a caller presenting this exact certificate.
-
-On the hub, point `grpc.tls.{caCertPath,serverCertPath,serverKeyPath}` at `.local/ca.crt`, `.local/hub/hub.crt` and `.local/hub/hub.key`.
-
-## Step 3 — provision a node
-
-For every node you intend to run, allocate a name and call `node-add`. The Mongo URL in `--storage-config` must match the **hub**'s storage config (the hub's `node_records` collection is what the hub queries on Register).
-
-The CLI selects its storage backend by package name. Set `CMDHUB_STORAGE` once (as below) so subsequent commands don't need to repeat `--storage`. To use a different backend, point at its package: `--storage @cmd-hub/storage-postgres`, etc. — the CLI itself never references a specific driver.
-
-```bash
-export CMDHUB_STORAGE=@cmd-hub/storage-mongo
-npx cmd-hub node-add scraper-node-1 \
-  --storage-config '{"url":"mongodb://127.0.0.1:27017/cmd-hub"}' \
-  --ca-key  .local/ca.key \
-  --ca-cert .local/ca.crt \
-  --out-dir .local/nodes/scraper-node-1 \
-  --auto-activate
-```
-
-This writes:
-
-```
-.local/nodes/scraper-node-1/
-├── node.id        # the UUID that goes into config.hub.nodeId
-├── node.crt       # leaf cert; its SHA-256 is config.hub.certFingerprint
-├── node.key       # leaf private key (mTLS only)
-└── node.token     # raw token; goes into config.hub.token
-```
-
-…and prints the `nodeId` + `fingerprint` to stdout.
-
-The token is **shown once** — Mongo keeps only the bcrypt hash. If you lose it, run `node-remove` then `node-add` again.
-
-## Step 4 — wire the credentials into `config.json`
-
-### Hub config
-
-`examples/ui-app/config.json` already references `mongodb://127.0.0.1:27017/cmd-hub`. When the active UI is Telegram, configure `telegram.botToken`, `telegram.botName`, and `access.masterTelegramIds`. No node-specific fields go on the hub side; the registry row written by `node-add` is what the hub reads.
-
-If your network blocks `api.telegram.org`, set `proxy.socks` (or `proxy.https`):
+Create a private file at `.local/provision/storage.json` with the driver's settings. Use the same database as the hub. This sample URI is for an isolated local database. Protect real credentials in the file and restrict its permissions.
 
 ```json
-"proxy": { "socks": "socks5://127.0.0.1:20170", "https": null }
+{ "url": "mongodb://127.0.0.1:27017/cmdhub_demo" }
 ```
 
-### Node config
+Choose a unique output directory for each worker. This example restricts the node to [greet](sdk.md#write-a-command). Change the list to match your commands. See [node-add](reference/cli.md#node-add) to assign an operator.
 
-`examples/scraper-node/config.json` — paste the four values from `node-add` into the `hub` slice:
+```fish
+set -l storage .local/provision/storage.json
+chmod 600 $storage
+node $cli node-add worker-1 --storage-config-file $storage \
+    --ca-key .local/provision/ca.key --ca-cert .local/provision/ca.crt \
+    --out-dir .local/provision/worker-1 --allow-command greet
+node $cli node-list --storage-config-file $storage
+```
+
+Compare the printed node ID and fingerprint with the provisioning record. Verify the operator and command list from the provisioning request. The list shows `PENDING`. After review, approve the new ID once.
+
+```fish
+set -l id (string trim < .local/provision/worker-1/node.id)
+node $cli node-approve $id --storage-config-file $storage
+node $cli node-list --storage-config-file $storage
+```
+
+Expect `ACTIVE` next to the same ID. This means the hub can admit the node. Connectivity is checked separately.
+
+## 4. Configure the hub
+
+Adapt the [hub composition](../examples/telegram/src/hub/app.ts). Attach `MongoStorageMiddleware`, `GridFsStorageMiddleware`, `GrpcServerMiddleware` and `CmdNodeClientMiddleware`. Construct `new GrpcServerMiddleware()` with its default TLS behavior. Attach your UI and [catalog](architecture/access.md). Use these configuration sections in `inlineConfig` or your configuration file, replacing paths, addresses and the database URI. As in the example, use a Zod object for `baseSchema` so the hub can extend it with access and federation settings.
 
 ```json
-"hub": {
-    "address": "127.0.0.1:50051",
-    "token": "<contents of .local/nodes/scraper-node-1/node.token>",
-    "nodeId": "<contents of .local/nodes/scraper-node-1/node.id>",
-    "nodeName": "scraper-node-1",
-    "version": "1.0.0",
-    "certFingerprint": "<sha256 of .local/nodes/scraper-node-1/node.crt>",
-    "heartbeatIntervalMs": 5000,
+{
+  "storage": { "url": "mongodb://127.0.0.1:27017/cmdhub_demo" },
+  "grpc": {
+    "bindAddress": "10.0.0.5:50051",
     "tls": {
-        "caCertPath": ".local/ca.crt",
-        "certPath": ".local/nodes/scraper-node-1/node.crt",
-        "keyPath": ".local/nodes/scraper-node-1/node.key",
-        "serverName": "hub.example.com"
+      "caCertPath": "/run/cmd-hub/ca.crt",
+      "serverCertPath": "/run/cmd-hub/hub.crt",
+      "serverKeyPath": "/run/cmd-hub/hub.key"
     }
-},
-"invokeServer": {
-    "bindAddress": "0.0.0.0:50052",
-    "hubCertFingerprint": "<fingerprint printed by npx cmd-hub hub-cert>",
-    "tls": {
-        "caCertPath": ".local/ca.crt",
-        "certPath": ".local/nodes/scraper-node-1/node.crt",
-        "keyPath": ".local/nodes/scraper-node-1/node.key"
-    }
+  },
+  "gridfs": {
+    "bindAddress": "127.0.0.1:8081",
+    "publicBaseUrl": "https://uploads.example.org"
+  }
 }
 ```
 
-`hub.tls.serverName` is required when `hub.address` is an IP address: Node's TLS refuses an IP as the server name, so the node verifies the hub cert against this DNS name instead (it must be one of the `--host` names given to `hub-cert`). With a DNS `hub.address` it can be left out. Use the same `node.crt`/`node.key` for `hub.tls` and `invokeServer.tls`: the hub pins the certificate the node registered with when it dials back.
+This example assumes an HTTPS reverse proxy forwarding uploads to the loopback listener. Configure the proxy separately. Add `access.masterTelegramIds` for [administration](operations/administration.md). With billing enabled, MongoDB must support transactions.
 
-Both node middlewares **require** these TLS settings. For local development without certificates, construct them with `{ insecure: true }` — `new HubClientMiddleware({ insecure: true })`, `new InvokeServerMiddleware({ insecure: true })` — which logs a warning at startup. Apps in the `scrap-hub` repo must add that flag to keep their local dev setup running.
+## 5. Configure the node
 
-After Register, the hub issues the node a session token; heartbeats and upload grants must present it, and a node that loses its heartbeat re-registers automatically with backoff. A node provisioned without `--auto-activate` stays out of routing until `npx cmd-hub node-approve`; it keeps retrying Register, so approval takes effect without a restart.
+Deliver the CA certificate and the worker's own files through a protected channel. Keep the CA private key off runtime hosts. Fill in the placeholders at runtime. JSON strings do not read files or environment variables automatically.
 
-## Step 5 — run
-
-Two terminals, in either order — the node retries Register if the hub isn't ready yet:
-
-```bash
-# terminal 1
-pnpm run start:hub
-
-# terminal 2
-pnpm run start:node
+```json
+{
+  "hub": {
+    "nodeId": "<value from node.id>",
+    "nodeName": "worker-1",
+    "version": "1.0.0",
+    "address": "hub.example.org:50051",
+    "token": "<value from node.token>",
+    "tls": {
+      "caCertPath": "/run/cmd-node/ca.crt",
+      "certPath": "/run/cmd-node/node.crt",
+      "keyPath": "/run/cmd-node/node.key"
+    }
+  },
+  "invokeServer": {
+    "bindAddress": "10.0.0.6:50061",
+    "hubCertFingerprint": "<fingerprint from hub-cert>",
+    "tls": {
+      "caCertPath": "/run/cmd-node/ca.crt",
+      "certPath": "/run/cmd-node/node.crt",
+      "keyPath": "/run/cmd-node/node.key"
+    }
+  }
+}
 ```
 
-Watch the hub log for `Register accepted` and the node log for `heartbeat tick`.
+Use the same node ID, name and version in the `CmdNodeApp` constructor. Install `new InvokeServerMiddleware()` and `new HubClientMiddleware()` as in the [node entry point](../examples/telegram/src/node/app.ts), omitting its `insecure` options. Use one node certificate for both directions. If `hub.address` uses an IP, set `hub.tls.serverName` to a DNS name from the hub certificate.
 
-## Step 6 — adding more nodes
+## 6. Verify the deployment
 
-Repeat steps 3–5 for each additional node. Use a distinct `<name>` and `--out-dir` per node. Each node needs its own copy of the example or its own per-node config file.
-
-If you forgot `--auto-activate`:
-
-```bash
-npx cmd-hub node-list   --storage-config '{"url":"mongodb://127.0.0.1:27017/cmd-hub"}'
-npx cmd-hub node-approve <nodeId> --storage-config '{"url":"mongodb://127.0.0.1:27017/cmd-hub"}'
-```
+Start your hub application, then the node. Register commands before calling `Initialize()`. The hub calls `run()` after initialization. On shutdown call `terminate()`. Look for `CmdHubService: registered node` in hub logs. Check [availability](operations/administration.md#checking-availability) from an authorized interface, then invoke a harmless command such as `/greet name=Ada`. Check the reply and the serving node.
 
 ## Rolling out advisory validation
 
-Upgrade nodes first. Check the registered manifest for `cmd-hub.invocation.preflight.v1` and the command’s `preflight_fields.paths` before enabling Telegram Review. The hub skips nodes that advertise the RPC without field metadata. A present but empty list means the command has no fields to check. The optional `Preflight` RPC uses the same hub authorization as `Invoke`. For rollback, register a node version that omits the capability. Hubs should skip the check when the capability or client method is absent. A stale advertisement can also produce an unsupported response (`undefined`).
+Upgrade nodes first. Look for `cmd-hub.invocation.preflight.v1` and the command's `preflight_fields.paths` in the manifest. Missing field metadata skips the provider. An empty list declares no fields to check. The optional `Preflight` RPC uses the same authorization as `Invoke`. To roll back, register a node version without the capability.
 
-Keep custom leaf validators fast, synchronous and free of side effects. Review may run them repeatedly. The client deadline defaults to one second. Cancellation stops the caller waiting but cannot interrupt synchronous JavaScript already running on the node. Submission still performs normal invocation validation, including file checks.
+Keep validators fast, synchronous and free of side effects. The default client deadline is one second. Cancellation stops the caller waiting but cannot interrupt synchronous JavaScript already running. [Telegram Review](telegram-flows.md#advisory-field-checks-on-review) tolerates unavailable checks. Execution still validates inputs and files.
 
-## Tearing a node down
+## Troubleshooting
 
-```bash
-npx cmd-hub node-remove <nodeId> --storage-config '{"url":"mongodb://127.0.0.1:27017/cmd-hub"}'
-```
+| Symptom | Check |
+| --- | --- |
+| Driver fails to load | Run from the checkout root, build all workspaces and check the absolute `CMDHUB_STORAGE` path in this shell. |
+| Registration stays pending | Verify the registry database and approve the new ID. The node retries registration. |
+| Hub connectivity succeeds but invocation fails | Check the return address, firewall, node certificate on both listeners and pinned hub fingerprint. |
+| Active node has no commands | Compare the node allowlist, catalog declaration and UI requirements with the manifest. |
+| Output upload fails | Verify the HTTPS route from the worker and check the grant size and lifetime. |
 
-Hard delete — the node's token is invalidated immediately. Stop the node process; don't reuse its `.local/nodes/<name>/` directory.
+## Security model
 
----
-
-# Security model
-
-This section catalogs **what protects the deployment, what doesn't, and what's outright broken**. Read it before exposing the hub or any node to a non-trusted network.
-
-## What the design provides (in principle)
-
-- **Node identity = (cert + token) tuple.** Token authenticates *who* the node is; cert pins the channel. Both must match the registry row.
-- **mTLS channel pinning.** When enabled, the node's TLS leaf cert is fingerprinted on Register; subsequent Heartbeat/Invoke calls cross-check the fingerprint. Stolen token alone doesn't get you in if the hub trusts the CA.
-- **Bcrypt token storage.** The raw token never lands in Mongo — only `bcrypt(token, 10)`. Mongo dump leak ≠ token leak.
-- **Node lifecycle states.** `PENDING → ACTIVE → DISABLED`. A `PENDING` node is provisioned but inert; gives operators a manual approve gate.
-- **`federationRequires`.** UIs declare which capabilities a target node must publish; the aggregator filters per-UI eligibility, so a misconfigured node can't be routed traffic it can't serve.
-
-## ⚠️ What the **default example bootstrap** actually does
-
-The current `examples/ui-app/src/index.ts` and `examples/scraper-node/src/index.ts` are configured for **local development**. They turn off most of the protections above. Don't ship them as-is.
-
-### 🔴 1. gRPC is plaintext
-
-```ts
-.use(new GrpcServerMiddleware({ insecure: true }))   // hub
-.use(new InvokeServerMiddleware({ insecure: true })) // node
-.use(new HubClientMiddleware({ insecure: true }))    // node
-```
-
-`grpc.ServerCredentials.createInsecure()` is used on both sides. **No TLS, no mTLS.** Anyone on the network path can:
-
-- Read every Register/Heartbeat/Invoke payload (manifests, command args, results).
-- Inject their own commands into the stream once they observe a single token (it's transmitted in the metadata header in cleartext).
-
-**Fix:** drop `{ insecure: true }` everywhere and configure TLS as in Steps 2b and 4: `grpc.tls.*` on the hub, `hub.tls.*`, `invokeServer.tls.*` and `invokeServer.hubCertFingerprint` on each node. Without the flag the node middlewares refuse to start unconfigured.
-
-### 🔴 2. The cert fingerprint comes from a self-reported header
-
-In insecure mode, the hub trusts the `x-cmdhub-node-fingerprint` HTTP/2 metadata header the node sets:
-
-```ts
-md.set('x-cmdhub-node-fingerprint', this.opts.certFingerprint)
-```
-
-The node tells the hub what its fingerprint is. **There is no cryptographic binding between this string and the actual TLS session** in insecure mode. Any client that knows a valid `(nodeId, token, fingerprint)` triple can register as that node. That triple lives in `config.json` on disk and in stdout output from `node-add`.
-
-`mTlsFingerprintResolver()` *does* extract the real peer cert from the gRPC session — but it's only installed when `insecure: false`. In dev mode the resolver is the metadata-header reader.
-
-### 🟡 3. Tokens cross the wire as cleartext
-
-Token authentication relies on bcrypt **at rest** but the token itself flows over the gRPC channel as a metadata header on every Register call. Without TLS (point 1), a network-adjacent attacker scrapes the token from the first registration and can impersonate the node forever (until rotated).
-
-**Fix:** TLS. The bcrypt protects only against a Mongo-dump leak; it does nothing for in-flight exposure.
-
-### 🟡 4. No revocation list — `node.token` is forever-valid
-
-Once issued, a `node.token` is valid until the row is deleted (`node-remove`) or its state flipped (no `DISABLED` flag in the CLI today). There's no expiry, no rotation hook, no incident-response "rotate every node's token" path. If a node host is compromised, you `node-remove` then `node-add` and update config — there's no way to issue a global token-version bump.
-
-### 🟡 5. `node.token` written world-readable in some contexts
-
-`node-add` writes `node.token` with `mode: 0o600`. Good. But:
-
-- If `--out-dir` is on a network filesystem with looser perms, the mode is advisory.
-- The token is also printed to stdout via the JSON line and visible in shell history if you piped it anywhere.
-- Inside Docker, the file mode interacts with the container's UID; if the container is rebuilt with a different UID, the token could become unreadable to the node process *or* world-readable to the host.
-
-**Fix:** treat `node.token` like a private key. Don't email it, don't paste it into chat, don't commit it.
-
-### 🟡 6. CA private key has no protection
-
-`ca-init` writes `.local/ca.key` as a plain unencrypted PEM. Anyone with read access mints nodes the hub will trust. There's no passphrase, no HSM integration, no "sign one node and move offline" tooling.
-
-**Fix:** after provisioning the nodes you need, move `.local/ca.key` to offline storage. The hub itself never reads `ca.key` — only the `ca.crt`. Provisioning new nodes can be done on a separate machine that holds the key.
-
-### 🟡 7. MongoDB has no auth in the example
-
-`config.storage.url = "mongodb://127.0.0.1:27017/..."`. Anyone with access to the host can read every `node_records` row (cleartext nodeId + bcrypt(token) + cert fingerprint), every `system_config` blob (which holds API keys, bot tokens, anything saved via `/sargs`), and every `manager` row (Telegram user IDs).
-
-**Fix:** Mongo auth + IP-bind to loopback or a private subnet. The framework doesn't help here; it's pure operational config.
-
-### 🟡 8. Bot token, admin ID, SerpAPI key etc. live in `config.json` on disk
-
-`config.json` is gitignored, but it's still a plaintext file with bot tokens, admin user IDs, scraper API keys, and Google Sheets credentials. Disk encryption is the only barrier. The framework doesn't read from a secrets manager (Vault, AWS Secrets Manager, etc.).
-
-**Fix:** Mount the file from a tmpfs/secret driver in production, or wrap `CmdHubApp` to read from your secrets backend instead of `configPath`.
-
-### 🟢 9. What's actually fine
-
-- **Bcrypt at rest** — token leak via Mongo backup doesn't reveal raw tokens. 10 rounds is reasonable for a registry the size of a typical deployment.
-- **`InternalCertVerifier`** correctly fingerprints peer certs over a stable canonicalized DER form when mTLS is on.
-- **`NodeRecord` lifecycle** is enforced in code: `DISABLED` rejects Register; `PENDING` is told its state but never enters routing; only `ACTIVE` nodes are routable and receive a session token.
-- **`federationRequires` filtering** is enforced at Register time, not at command-dispatch time — a misconfigured node never gets into the routable pool, full stop.
-
-## Vulnerability checklist for production rollout
-
-Before exposing this stack to anything other than `localhost`:
-
-- [ ] Remove `{ insecure: true }` from `GrpcServerMiddleware` and issue the hub cert with `npx cmd-hub hub-cert`
-- [ ] Remove `{ insecure: true }` from `HubClientMiddleware` / `InvokeServerMiddleware` and set `hub.tls.*`, `invokeServer.tls.*`, `invokeServer.hubCertFingerprint`
-- [ ] Confirm `mTlsFingerprintResolver` is being used (not the metadata-header default)
-- [ ] Mongo: enable auth, IP-bind, TLS on the wire if it's remote
-- [ ] CA private key: moved offline, or behind an HSM
-- [ ] Define a token-rotation procedure (currently: `node-remove` + `node-add` + redeploy)
-- [ ] Audit `config.json` for plaintext secrets; replace with a secrets-manager fetch if applicable
-- [ ] Set `appLock.lockFile` to a path the process owner can write but other users can't read (PID file leaks aren't critical but aren't free either)
-- [ ] Decide what `--auto-activate` policy you want — auto-approving on `node-add` skips the manual review gate
-- [ ] Run `npx cmd-hub node-list` periodically and reconcile against your inventory; orphan rows accumulate over time
-- [ ] Rotate the CA every N years and reissue all node certs (no automation for this today)
-
-## Threat model snapshot
-
-| Attacker | Capability today (insecure mode) | Capability with mTLS + Mongo auth |
-|---|---|---|
-| Network-adjacent passive | Read all gRPC traffic, harvest tokens | Sees only TLS handshakes |
-| Network-adjacent active | Impersonate any node, inject commands | Blocked at handshake (no client cert) |
-| Mongo read access | All system config, all manager IDs, bcrypt(token)s | Same |
-| Disk read on hub | Bot token, all configs, CA cert (not key) | Same |
-| Disk read on node | `node.token`, `node.key`, scraper API keys | Same |
-| `.local/ca.key` leaked | Issue arbitrary nodes the hub will trust | Same — CA key is the trust root regardless of TLS |
-
-The takeaway: **mTLS closes the network attacker. Nothing closes a host-disk attacker except encrypted storage and good ops hygiene.** The framework gives you the seams; it doesn't pre-configure them.
+- In TLS mode the hub verifies the peer certificate fingerprint and provisioning token. Active registrations receive a session token for heartbeat and write-grant calls. The hub pins the registered node certificate when calling back. The node pins the hub certificate.
+- Keep `insecure: true` restricted to loopback tests. It disables transport protection and permits self-reported fingerprints.
+- Protect MongoDB, secret files, backups and logs independently of gRPC. Restrict key and token access to their owning processes. Move the unencrypted CA key offline after signing. Plan certificate renewal and distribute new pins together.
+- To retire a worker, disable new assignments, drain or cancel active calls, stop the process and review its owner and outstanding statements. Then use [node-remove](reference/cli.md#node-remove). Deleting a registry record neither wipes files nor closes every open connection. Provision a fresh identity to replace lost credentials.

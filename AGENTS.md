@@ -2,12 +2,11 @@
 
 Write all repository Markdown files in English.
 
-## Resume v2.0.0 work
+## Project status
 
-- Inspect Git status and recent commits before choosing the next step. Existing work may be uncommitted. Preserve it and continue from the first incomplete step.
-- Use section 10 of the [approved v2.0.0 overview](docs/superpowers/specs/2026-11-19-cmd-hub-v2.0.0-overview-design.md) for workstream order. [The infrastructure backlog](docs/roadmap.md) tracks separate work. Use descriptive workstream names in docs and staging presets.
-- Security and Reliability Fixes are complete on the baseline through `9b7906b`. Old plan checkboxes may still be unchecked.
-- The [overnight prompt](docs/superpowers/plans/2026-12-31-overnight-implementation-prompt.md) carries the implementation handoff for a fresh CLI session. Use the confirmed [Billing and Credits](docs/superpowers/specs/2026-12-30-billing-and-credits-design.md) and [Administration and Operator Tools](docs/superpowers/specs/2026-12-30-administration-and-operator-tools-design.md) decisions. Record verified progress and open decisions in the relevant spec so a later session can resume from disk.
+- Inspect Git status and recent commits before choosing the next step. Preserve existing work and continue from the first incomplete step.
+- The [v2.0.0 SDK](docs/releases/v2.0.0.md) is released. See [verification results](docs/releases/verification.md) for the limits of live testing. The [roadmap](docs/roadmap.md) tracks deferred work.
+- Use the [documentation index](docs/README.md) for current behavior and the [contributor guide](docs/contributing/README.md) for the historical design archive. Use descriptive workstream names in docs and staging presets. Record verified progress and open decisions in the relevant guide or release record.
 
 ## Commands
 
@@ -46,9 +45,9 @@ Import across workspace boundaries through package names such as `@cmd-hub/commo
 
 ## Hub, node, and access boundaries
 
-- A node registers with one hub. The hub owns its command catalog, with explicit declarations or merge mode. Node manifests advertise execution capabilities. The dispatcher checks access and live provider eligibility before invocation. See [Identity and Access](docs/superpowers/specs/2026-12-29-identity-and-access-design.md).
-- Resolve roles and account status through the shared access policy. Telegram and web share the Telegram-backed account identity. The in-process CLI uses its trusted local principal. Keep account records and billing decisions on the hub side. The hub-seeded session blob is planned under Node Federation.
-- Production hub-to-node and node-to-hub communication uses mTLS. Reserve `insecure: true` for local development and tests. See [node deployment](docs/node-deployment.md) and the [provisioning CLI reference](docs/cli.md).
+- A node registers with one hub. The hub owns its command catalog, with explicit declarations or merge mode. Node manifests advertise execution capabilities. The dispatcher checks access and live provider eligibility before invocation. See [Identity and Access](docs/architecture/access.md).
+- Resolve roles and account status through the shared access policy. Telegram and web share the Telegram-backed account identity. The in-process CLI uses its trusted local principal. Keep account records and billing decisions on the hub side. See [Node federation](docs/operations/federation.md) for session seeds and managed state.
+- Production hub-to-node and node-to-hub communication uses mTLS. Reserve `insecure: true` for local development and tests. See [node deployment](docs/node-deployment.md) and the [provisioning CLI reference](docs/reference/cli.md).
 - Publish and consume typed `CapabilityKey<V>` values. UI federation requirements use `federationRequires.{essential,supported}`. Middleware runs in phase order: Infrastructure, Storage, Transport, BeforeServices, Services, UI. `CmdNodeApp` builds its manifest at BeforeServices after earlier capabilities are available.
 - Configuration schemas are merged from middleware and UI contributors. Follow the existing dotted namespaces such as `storage.*` and `hub.*`. Account-scoped service settings use `MongoServiceStore`.
 - Edit gRPC schemas under `packages/transport/src/grpc/protos/` and regenerate bindings with the transport workspace's `gen-proto` script.
