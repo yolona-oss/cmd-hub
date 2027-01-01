@@ -1,6 +1,6 @@
-# Install and verify the cmd-hub SDK
+# Install and verify the cmd-hub SDK v2.0.0
 
-The seven SDK packages ship CommonJS entry points and TypeScript declarations. Use Node.js 24, pnpm 10.33.0 and TypeScript 5.9. [Install from npm](#install-from-npm) or verify the `2.0.0-rc.2` candidate from a checkout. See the [release notes](v2-release-notes.md) before upgrading.
+The seven SDK packages ship CommonJS entry points and TypeScript declarations. Use Node.js 24, pnpm 10.33.0 and TypeScript 5.9. [Install from npm](#install-from-npm) or verify the packages from a checkout. See the [release notes](v2.0.0-release-notes.md) before upgrading.
 
 ## Try the packages from a checkout
 
@@ -31,11 +31,11 @@ Install the same version across components. Follow the links for individual pack
 | [`@cmd-hub/ui-telegram`](../plugins/ui/telegram/README.md) | Telegram bot, guided workflows and payment integration |
 | [`@cmd-hub/ui-web`](../plugins/ui/web/README.md) | Browser UI and Telegram-backed sign-in |
 
-For an application with a hub, node and both UIs, start in an empty project directory. The example resolves the `next` tag once and pins every component to that version. To select a specific candidate after publication, replace the `set` line with `set -l sdk_version 2.0.0-rc.2`.
+For an application with a hub, node and both UIs, start in an empty project directory. The Fish example pins every SDK component to `2.0.0`.
 
 ```fish
 pnpm init
-set -l sdk_version (pnpm view @cmd-hub/common@next version)
+set -l sdk_version 2.0.0
 pnpm add --save-exact @cmd-hub/common@$sdk_version @cmd-hub/transport@$sdk_version @cmd-hub/core@$sdk_version @cmd-hub/node@$sdk_version @cmd-hub/storage-mongo@$sdk_version @cmd-hub/ui-telegram@$sdk_version @cmd-hub/ui-web@$sdk_version reflect-metadata@0.2 zod@3
 pnpm add -D typescript@5.9 @types/node@24
 ```
@@ -84,6 +84,6 @@ Call `register(node)` before initializing the node. See the [node entry point](.
 ## Release verification
 
 1. Confirm the npm scope owner, publishing account, package access, versions and tag. Check the registry for existing versions and record the current tags. Obtain separate publication approval after release review.
-2. Run `pnpm run check:sdk` on the approved commit. Stop on any failure. Publish only verified archives, in dependency order. Start with common, then transport, core, node, storage-mongo, ui-telegram and ui-web. Explicitly select the approved candidate tag. Exclude both CLI packages and the private example.
-3. After publication, run `pnpm run check:sdk --published` from the same commit with read access to the intended registry. This installs the exact manifest versions without local overrides. Verify all seven tag targets independently. Repeat the checks for the final stable versions before promoting `latest`.
+2. Run `pnpm run check:sdk` on the approved commit. Stop on any failure. Publish only verified archives, in dependency order. Start with common, then transport, core, node, storage-mongo, ui-telegram and ui-web. Explicitly select the approved staging tag. Exclude both CLI packages and the private example.
+3. After publication, run `pnpm run check:sdk --published` from the same commit with read access to the intended registry. This installs the exact manifest versions without local overrides. Verify the downloaded archive digest for each package. Promote `latest` only after the stable versions pass these checks and receive approval. Verify both `latest` and `next` on every package.
 4. If any package fails, stop promotion. Preserve the previous stable tag or restore its recorded target with authorization. Correct the package, issue a new version and rerun the checks.

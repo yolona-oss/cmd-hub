@@ -37,7 +37,8 @@ function checkManifest(pkg, manifest) {
     assert.equal(manifest.version, pkg.version)
     assert.equal(manifest.main, './build/src/index.js')
     assert.equal(manifest.types, './build/src/index.d.ts')
-    assert.equal(manifest.publishConfig?.tag, 'next')
+    const tag = /^\d+\.\d+\.\d+$/.test(pkg.version) ? 'latest' : 'next'
+    assert.equal(manifest.publishConfig?.tag, tag, pkg.name + ' publication tag')
     assert(!manifest.private)
     const expected = { ...pkg.dependencies }
     for (const name of Object.keys(expected)) {

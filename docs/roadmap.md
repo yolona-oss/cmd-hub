@@ -1,59 +1,56 @@
-# cmd-hub v2 roadmap
+# Roadmap after cmd-hub v2.0.0
 
-These are commitments from the v1 design that must land in v2. v1 deliberately ships with seams in place so each of these is an additive change — no breaking API revisions on the plugin-author surface.
+The [v2.0.0 release notes](v2.0.0-release-notes.md) describe the SDK release. The backlog below preserves proposals from the v1 design for later releases. Check each proposal against the current implementation and preserve compatibility for plugin authors.
 
 ## Telegram starter template
 
 The combined [Telegram example](../examples/telegram/README.md) now has its own hub and node entry points, application catalog, starter commands, and isolated smoke scenarios. The [cmd-hub boilerplate](https://github.com/yolona-oss/cmd-hub-boilerplate) supplied the model for its small command and stateful counter.
 
-After the example is usable against a published v2 SDK from a clean checkout, decide whether to maintain a separate GitHub template or point the existing boilerplate repository here.
+After the example is usable against the published v2.0.0 SDK from a clean checkout, decide whether to maintain a separate GitHub template or point the existing boilerplate repository here.
 
 ## Authentication hardening
 
-**External PKI via `ICertVerifier`.** v1 generates its own CA and signs node certs with `node-forge`. A compromised hub operator can forge any node. v2 accepts node certs signed by an external CA (Vault PKI engine, step-ca, AWS Private CA, corporate intermediate). Seam: drop in an alternative `ICertVerifier` implementation via `CmdHubServiceDeps.resolveFingerprint`. No changes to the registry or service-impl code.
+**External PKI via `ICertVerifier`.** v1 generates its own CA and signs node certificates with `node-forge`. Evaluate an alternative verifier for certificates signed by an external CA such as Vault PKI, step-ca or AWS Private CA.
 
 - Code: `packages/transport/src/auth/types.ts`
 
-**Pluggable `ITokenVerifier`.** v1 uses bcrypt against an in-Mongo allowlist. v2 supports external auth backends (OIDC, Vault, HSM-backed tokens). Seam: the registry consumes `ITokenVerifier` through dependency injection; swap implementation at app composition time.
+**Pluggable `ITokenVerifier`.** v1 uses bcrypt against a MongoDB allowlist. Support external authentication backends such as OIDC or Vault by injecting a verifier when configuring the registry.
 
-**HSM/TPM-backed node tokens.** Node-side credential storage should support hardware-backed keystores so a stolen filesystem snapshot doesn't compromise the token. v2 adds a `ITokenStore` seam on the node side mirroring the hub's `ITokenVerifier`.
+**HSM/TPM-backed node tokens.** Node-side credential storage should support hardware-backed keystores so a stolen filesystem snapshot doesn't compromise the token. Add a node-side `ITokenStore` interface mirroring the hub's `ITokenVerifier`.
 
-**Signed audit log** of every `/config`, `/sargs`, `/node` mutation. v1 logs to stderr. v2 persists a tamper-evident log to Mongo or an append-only store.
+**Signed audit log** of every `/config`, `/sargs`, `/node` mutation. v1 logs to stderr. Persist a tamper-evident log to Mongo or an append-only store.
 
 ## Storage
 
-**S3-compatible file backend.** v1 ships `GridFSBackend` only. `FileServiceBackend` is already defined as an interface; v2 adds `S3Backend` that uses presigned PUT URLs so nodes upload directly to S3 without round-tripping through the hub. `FileHandle` is deliberately opaque — plugins see the same type regardless of backend.
+**S3-compatible file backend.** Add an [`IFileBackend`](../packages/common/src/files/types.ts) implementation alongside [`GridFsBackend`](../plugins/storage/mongo/src/files/gridfs-backend.ts). Use presigned PUT URLs for direct uploads to S3 and keep file handles opaque to plugins.
 
-- Seam: `packages/transport/src/files/types.ts::FileServiceBackend`
-- Code: `plugins/storage/mongo/src/files/gridfs-backend.ts`
-
-**Client-side encryption for user secrets.** `SystemConfig` and `AccountModule` documents contain API keys (SerpAPI, Google Sheets credentials, …) in plaintext today. v2 uses MongoDB CSFLE so the hub never sees secret plaintext, gated by an `ISecretStore` seam.
+**Client-side encryption for user secrets.** `SystemConfig` and `AccountModule` documents contain API keys (SerpAPI, Google Sheets credentials, …) in plaintext today. Evaluate MongoDB CSFLE so the hub never sees secret plaintext, gated by an `ISecretStore` seam.
 
 ## Routing + capacity
 
-**Metric-aware routing.** v1 round-robins across pool peers. Nodes already publish metrics (CPU, RAM, event-loop lag) via the Heartbeat stream and the hub stores them in `MetricStore`. v2 adds a `NodeScorer` that consumes recent samples and biases `CommandPool.pick()` toward under-loaded peers.
+**Metric-aware routing.** v1 round-robins across pool peers. Nodes already publish metrics (CPU, RAM, event-loop lag) via the Heartbeat stream and the hub stores them in `MetricStore`. Add a `NodeScorer` that consumes recent samples and biases `CommandPool.pick()` toward under-loaded peers.
 
 - Code: `packages/transport/src/pool/command-pool.ts`
 - Code: `packages/transport/src/metrics/metric-store.ts`
 
-**Rate-limiting on `/upload`.** A valid but malicious node could open many parallel uploads and exhaust gateway memory. v2 adds `express-rate-limit` + per-node connection caps.
+**Rate-limiting on `/upload`.** A valid but malicious node could open many parallel uploads and exhaust gateway memory. Add `express-rate-limit` and per-node connection caps.
 
-**Multi-gateway HA.** v1 is single-gateway by design (see spec § 2.2). v2 adds shared session affinity (Redis / Mongo change-streams) so multiple gateways can serve one bot without the "events stream to gateway A but user is pinned to gateway B" problem. Dispatcher gains a `SessionAffinity` seam.
+**Multi-gateway HA.** v1 is single-gateway by design (see spec § 2.2). Add shared session affinity (Redis / Mongo change-streams) so multiple gateways can serve one bot without the "events stream to gateway A but user is pinned to gateway B" problem. Dispatcher gains a `SessionAffinity` seam.
 
 ## UI plugins
 
-**`SessionIndex` wiring into the dispatcher.** v1's `HubDispatcher.handle` discards the `InvocationHandle` internally, which means `/service-ctrl pause|resume|stop` works only when a separate code path owns the handle (like the direct `CmdNodeServiceClient.invoke()` used in the golden test). v2 exposes `dispatcher.handleWithSession(...)` that persists the handle in `SessionIndex` so intercom routing works end-to-end through the dispatcher.
+**`SessionIndex` wiring into the dispatcher.** v1's `HubDispatcher.handle` discards the `InvocationHandle` internally, which means `/service-ctrl pause|resume|stop` works only when a separate code path owns the handle (like the direct `CmdNodeServiceClient.invoke()` used in the golden test). Expose `dispatcher.handleWithSession(...)` to persist the handle in `SessionIndex` so intercom routing works end-to-end through the dispatcher.
 
-- Code: `packages/core/src/dispatcher/hub-dispatcher.ts`
+- See the [current dispatcher](../packages/core/src/ui/command-processor/dispatcher.ts).
 
-**Rich dashboard renderer.** v1's example Telegram UI (`plugins/ui/telegram/src/telegram-ui.ts`, mounted from `examples/ui-app`) streams events as flat text. v2 reuses the `ServiceDashboard` still present in `packages/core/src/ui/command-processor/dashboard/` to render progress bars, intercom buttons, and in-place message edits.
+**Rich dashboard renderer.** v1's example Telegram UI (`plugins/ui/telegram/src/telegram-ui.ts`, mounted from `examples/ui-app`) streams events as flat text. Reuse the `ServiceDashboard` still present in `packages/core/src/ui/command-processor/dashboard/` to render progress bars, intercom buttons, and in-place message edits.
 
 ## Developer ergonomics
 
-**Publish `@cmd-hub/core`, `cmd-node`, `create-cmd-node` to npm.** v1 depends on workspace-local installs. v2 registers versions + publishes so `npx create-cmd-node` works outside the monorepo.
+**CLI distribution.** The [v2.0.0 SDK](sdk.md) includes `@cmd-hub/core`. Schedule CLI publication and the `create-cmd-node` scaffolder separately so `npx create-cmd-node` works outside the monorepo.
 
-**Per-package unit test coverage report.** v1 has 150+ tests but no coverage gating. v2 wires `istanbul` + a threshold check into CI.
+**Package coverage.** The [v2.0.0 coverage checks](package-coverage.md) already enforce per-package thresholds in CI.
 
 ## Documentation
 
-**Tutorial: "writing your first cmd-node"** walking through every step from `npx create-cmd-node` to production deployment. v1 has the scaffolder and API references; v2 closes the loop with a narrative walkthrough.
+**Writing your first cmd-node.** Once the scaffolder is available, document each step from `npx create-cmd-node` to production deployment.

@@ -1,10 +1,10 @@
-# cmd-hub v2: Identity and Access
+# cmd-hub v2.0.0 — Identity and Access
 
 **Status** — Design decisions recorded, 2026-12-29. Section 2 records the decisions from the overview and the Identity and Access design review. Implementation details and follow-ups are described below.
 
 ## 1. Scope and current behavior
 
-Identity and Access follows [the approved v2 overview, section 10](2026-11-19-cmd-hub-v2-overview-design.md#10-workstreams-and-dependencies). Security and Reliability Fixes is implemented on main (`d54946b` through `5339086`, with follow-ups through `9b7906b`). Its plan checkboxes are stale. Once Identity and Access is complete, the Billing and Credits workstream can proceed in parallel with Telegram Workflows.
+Identity and Access follows [the approved v2.0.0 overview, section 10](2026-11-19-cmd-hub-v2.0.0-overview-design.md#10-workstreams-and-dependencies). Security and Reliability Fixes is implemented on main (`d54946b` through `5339086`, with follow-ups through `9b7906b`). Its plan checkboxes are stale. Once Identity and Access is complete, the Billing and Credits workstream can proceed in parallel with Telegram Workflows.
 
 | Area | Current behavior |
 |---|---|
@@ -36,7 +36,7 @@ Use the manager ID as the stable account principal. Retain the separate account 
 
 Separate runtime account keys from Telegram delivery addresses. Telegram replies and callbacks use the verified actor and appropriate chat; web sockets and dashboard ownership use the stable principal. Inventory existing numeric-keyed config, logs, file delivery, and hub-to-node inputs before changing callers. Keep a compatibility mapping for persisted legacy keys where needed, or explicitly migrate those keys. Treat the old numeric ID as legacy data and exclude it from authentication. Review shared storage interfaces with both hub and node callers.
 
-Run a versioned migration before v2 UI and dispatcher startup, with v1 writers stopped:
+Run a versioned migration before v2.0.0 UI and dispatcher startup, with v1 writers stopped:
 
 1. Back up the database for rollback and run a dry-run inventory. Separate Telegram-backed records, web-only records (including the seeded web admin and web invite signups), local CLI records, and records with ambiguous provenance. Use trustworthy existing evidence or an explicit deployment mapping. Numeric ranges, names, old admin flags, and password presence are insufficient evidence of Telegram identity. Preserve invitation provenance until classification and verification finish. Require explicit classification of ambiguous records before applying the migration.
 2. Convert confirmed Telegram records in place and preserve their manager and account IDs. Keep the local CLI principal separate from Telegram authentication. Report duplicate claims and broken account ownership for explicit resolution. Recover a missing account link from an unambiguous owner match or create the missing account when no account exists.

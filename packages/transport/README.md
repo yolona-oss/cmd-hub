@@ -7,7 +7,7 @@ Use the cmd-hub gRPC bindings, node registry, routing pools and file transport. 
 Use Node.js 24 and matching SDK versions.
 
 ```fish
-pnpm add --save-exact @cmd-hub/transport@next @cmd-hub/common@next
+pnpm add --save-exact @cmd-hub/transport@2.0.0 @cmd-hub/common@2.0.0
 ```
 
 Save this as `argument.cjs`. It converts an argument tree to the protobuf message used by a node manifest and reads it back locally.

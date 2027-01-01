@@ -7,7 +7,7 @@ Add MongoDB storage to a cmd-hub application. The middleware provides account re
 Use Node.js 24 and matching SDK versions. Start MongoDB locally and use a fresh database for this example. For existing v1 data, follow the [migration and rollback runbook](https://github.com/yolona-oss/cmd-hub/blob/main/docs/identity-migration.md) first.
 
 ```fish
-pnpm add --save-exact @cmd-hub/storage-mongo@next @cmd-hub/core@next @cmd-hub/common@next zod@3
+pnpm add --save-exact @cmd-hub/storage-mongo@2.0.0 @cmd-hub/core@2.0.0 @cmd-hub/common@2.0.0 zod@3
 ```
 
 Save this as `storage.cjs`. Initialization connects to MongoDB and prepares indexes. The example then reads the account repository and closes the connection.

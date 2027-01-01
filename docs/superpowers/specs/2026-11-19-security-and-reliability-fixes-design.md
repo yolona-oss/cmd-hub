@@ -1,10 +1,10 @@
 # Security and Reliability Fixes Design
 
-Status: draft for review, 2026-11-19. Parent: [`2026-11-19-cmd-hub-v2-overview-design.md`](2026-11-19-cmd-hub-v2-overview-design.md) §10.
+Status: draft for review, 2026-11-19. Parent: [`2026-11-19-cmd-hub-v2.0.0-overview-design.md`](2026-11-19-cmd-hub-v2.0.0-overview-design.md) §10.
 
 ## Scope
 
-Fix the verified findings of the 2026-11-18 review in code that survives v2. Every fix lands with a regression test that fails before the fix.
+Fix the verified findings of the 2026-11-18 review in code that survives v2.0.0. Every fix lands with a regression test that fails before the fix.
 
 **Out of scope** (replaced in Identity and Access, not patched): web UI login/sessions/invite routes, Telegram auth gate and join requests, the invite command and invitation-link storage.
 

@@ -7,7 +7,7 @@ Run commands on a worker that registers with one cmd-hub hub. A node advertises 
 Use Node.js 24 and matching SDK versions.
 
 ```fish
-pnpm add --save-exact @cmd-hub/node@next @cmd-hub/common@next
+pnpm add --save-exact @cmd-hub/node@2.0.0 @cmd-hub/common@2.0.0
 ```
 
 Save this as `node.cjs`. You can inspect the manifest locally without a running hub or any network credentials.

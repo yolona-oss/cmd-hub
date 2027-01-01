@@ -20,7 +20,7 @@ import { MongoServiceStore } from '../../repos/service-store'
 const oid = () => new mongoose.Types.ObjectId()
 const collection = (name: string) => mongoose.connection.db!.collection(name)
 
-// Raw v1 records from the schema at 9b7906b. Creating them through v2 models
+// Raw v1 records from the schema at 9b7906b. Creating them through v2.0.0 models
 // would inject new identity defaults and bypass the migration.
 async function seedV1() {
     const managers = collection(ManagerModel.collection.name)

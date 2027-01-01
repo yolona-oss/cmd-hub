@@ -1,4 +1,4 @@
-export const TRANSPORT_VERSION = '2.0.0-rc.2'
+export const TRANSPORT_VERSION = '2.0.0'
 
 export * as CmdHubProto from './grpc/generated/cmd_node'
 export * as FileServiceProto from './grpc/generated/file_service'

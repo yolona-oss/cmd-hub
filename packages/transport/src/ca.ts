@@ -4,8 +4,8 @@ import * as path from 'path'
 import { isIP } from 'net'
 
 /**
- * Helpers for the hub's internal CA. v1 only — v2 accepts externally-signed
- * certs via an ICertVerifier replacement (see docs/roadmap.md).
+ * Helpers for the internal CA in cmd-hub v2.0.0. See docs/roadmap.md
+ * for planned external CA support through ICertVerifier.
  */
 
 const DEFAULT_VALIDITY_YEARS = 10

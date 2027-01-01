@@ -1,6 +1,6 @@
 {
     "name": "@cmd-hub/ui-web",
-    "version": "2.0.0-rc.2",
+    "version": "2.0.0",
     "main": "./build/src/index.js",
     "types": "./build/src/index.d.ts",
     "files": [
@@ -12,7 +12,7 @@
         "build/src/public/index.html"
     ],
     "publishConfig": {
-        "tag": "next"
+        "tag": "latest"
     },
     "scripts": {
         "build": "tsc --build --pretty && mkdir -p build/src/public && cp -r src/public/. build/src/public/",
