@@ -1,5 +1,9 @@
 # Telegram guided flows
 
+[Documentation](README.md) · [Telegram setup](../plugins/ui/telegram/README.md) · [Runnable example](../examples/telegram/README.md)
+
+Start with [catalog labels](#catalog-labels-and-sections) and [field checks on Review](#advisory-field-checks-on-review). Add [link handling](#paste-a-link-to-open-a-form), [file inputs](#accept-documents-in-a-generated-form) or a [custom flow](#custom-flows) when your command needs them.
+
 In a private chat, `/start` and `/menu` open the Telegram Home screen. The default Tools menu builds a form from the selected command's current argument tree. It fills in eligible saved values and defaults, asks for missing required values, and shows a review before submitting. Review buttons edit individual fields. Settings lists every field, including optional and nested ones.
 
 A field with fixed choices or a boolean type uses buttons. Choice lists with more than 12 entries offer search. A text or number field accepts a typed value and may also offer a suggested value. Successful guided replies are removed from the chat when Telegram permits deletion.
@@ -30,6 +34,8 @@ For the image or video shown above the description, open the bot in BotFather an
 The hub's `commandCatalog.menu` maps command names to labels and sections. An explicit remote command can also carry its own `menu` declaration. Provide strings for all locales or objects with an English default and an optional Russian label.
 
 ```ts
+import type { CommandCatalogOptions } from '@cmd-hub/core'
+
 const commandCatalog = {
     mode: 'merge',
     menu: {
@@ -41,7 +47,7 @@ const commandCatalog = {
 } satisfies CommandCatalogOptions
 ```
 
-Telegram uses sections as filters and searches command names, descriptions, labels, and the account's aliases. Web autocomplete uses the same role-filtered command menu and shows its labels and sections. Developers of other adapters can call `dispatcher.commandMenuFor()`; the CLI command and completion workflow continues through its existing entry points.
+Telegram uses sections as filters and searches command names, descriptions, labels, and the account's aliases. Web autocomplete uses the same role-filtered command menu and shows its labels and sections. Developers of other adapters can call `dispatcher.commandMenuFor()`.
 
 ## Advisory field checks on Review
 
@@ -76,6 +82,8 @@ History covers guided runs for 30 days. The result and the history menu offer Ag
 Configure link rules in the hub's command catalog. For an explicit remote declaration, add `accepts` to the command. For local commands or merged remote offerings, use `commandCatalog.linkInputs`.
 
 ```ts
+import type { CommandCatalogOptions } from '@cmd-hub/core'
+
 const commandCatalog = {
     mode: 'merge',
     linkInputs: [{
@@ -86,7 +94,7 @@ const commandCatalog = {
 } satisfies CommandCatalogOptions
 ```
 
-The target is a slash-delimited string argument path from the command descriptor. Hostnames match exactly, with case ignored. The path prefix matches whole path segments. An empty pattern accepts any whole HTTP or HTTPS URL without embedded credentials. The hub checks the input locally and does not request the URL.
+The target is a slash-delimited string argument path from the command descriptor. Hostnames match exactly, with case ignored. The path prefix matches whole path segments. An empty pattern accepts any whole HTTP or HTTPS URL without embedded credentials. The hub checks the input locally and does not request the URL. The two catalog snippets show independent examples. Combine `menu` and `linkInputs` in one catalog when using both.
 
 Outside a prompt, one eligible match opens its form with the link filled in. Several matches open a picker and offer a sequential batch. The batch review lists every selected command. Open any command to fill missing required fields or edit its settings. Returning to the batch keeps accepted answers. Discard edits restores the previous answers. The Run batch action appears when all selected forms are ready. Each command checks the current contract and access at submission. The bot combines text results in one summary, splitting it only at Telegram's message limit. Output files are delivered separately. Batch edits stay in the current flow session and leave the separate command draft intact. A URL sent while answering a question stays with that question.
 
@@ -112,7 +120,7 @@ The picker paginates large lists. Back cancels the edit and Done accepts the sel
 
 ## Custom flows
 
-For a custom bot, call `TelegramUI.useFlow()` before starting the UI.
+Given a configured `CmdHubApp` named `app`, call `TelegramUI.useFlow()` before starting the UI.
 
 ```ts
 import { TelegramUI } from '@cmd-hub/ui-telegram'
@@ -168,7 +176,7 @@ The example requires a registered `report` command with a string argument path n
 
 Set `displayHint: 'telegram:document'` on a string argument and install a file backend with `writeInput`, such as GridFS. Telegram downloads the attachment through the bot's configured HTTP agent when present. The built-in limit is 20 MiB per Telegram upload. A remote invocation also has a 20 MiB combined document limit.
 
-The argument holds a temporary reference. Resolve it in the local command through the same Telegram UI instance:
+The argument holds a temporary reference. Resolve it in the local command through the same Telegram UI instance.
 
 ```ts
 const chunks = await telegram.openInputFile(
@@ -183,6 +191,12 @@ For a remote command, the hub sends the document bytes and metadata to one compa
 
 References are scoped to one account, command, and field. A new run can use an attachment for up to 30 minutes after upload, or until the bot restarts. After confirmed completion, the hub removes the input once all active runs release it. Validation retries keep the input available, and an uncertain outcome leaves cleanup to expiry. References are excluded from drafts, history, and presets. GridFS sweeps expired input blobs and their metadata. A custom document hook remains available for applications with their own transfer contract.
 
+## Results and running jobs
+
+A run panel belongs to one active invocation. Open Active jobs to bring a running panel to the end of the chat. The Again and Save preset actions open a new screen and preserve the original result. Resend retries delivery of the output. Check run status before repeating work after a connection loss.
+
+Controls and result button tokens live in memory. After a restart, reopen saved runs and presets from Home. See [message cleanup](architecture/message-flow.md#telegram-replies-and-cleanup) for tracked replies.
+
 ## Telegram client smoke test
 
 Apps can call `telegram.hideRunPanelFor('read_document')` to skip automatic posting of the progress panel for a command. The run remains available from Active jobs while it runs, and its result is delivered normally.
@@ -195,17 +209,4 @@ Use a staging bot, a test account, and a node that advertises input document sup
 4. Open an active job and return to the menu. Check that the progress panel updates and the final reply arrives separately.
 5. Test the native picker used by the app. Check that Telegram dismisses the temporary keyboard after an answer or Back.
 
-
-## Billing and operator commands
-
-With `storage.billingLedger` enabled, `/credits` shows available credits. Configure Stars packages under `telegram.starsPackages`, with a package key and positive integer `stars` and `credits` values. Use `/credits CODE` for a purchase discount, `/redeem CODE` for an expiring-credit grant, and `/renew` to review a prepaid subscription renewal. Guided batch review defaults to full funding. Set `telegram.billingBatchMode` to `partial` to run the funded items and keep the remaining items for another confirmation.
-
-Masters can use `/admin_accounts` and `/admin_availability` for read-only inspection. Use `/admin_prepare` for account and node changes. Billing controls include `/admin_price`, `/admin_plan`, `/admin_promo`, `/admin_campaign`, `/admin_refunds`, and `/admin_billing_stats`. A prepared mutation shows a code for `/admin_confirm`. Codes expire after five minutes and are tied to the actor and interface. The trusted local CLI uses the same operations.
-
-### Checking availability
-
-In a private Telegram chat, a master can send `/admin_availability` for the first page. Send the full command shown beside Next or Previous, such as `/admin_availability 2`. Each reply contains up to 15 rows. Missing or out-of-range page numbers open page one. Each request reads current permissions and provider state, so entries can move when nodes connect or disconnect.
-
-Node rows show registration state and connectivity separately. Command rows identify eligible providers and explain exclusions such as a disabled node, a command restriction, a rejected catalog entry or missing interface capabilities. A command with no eligible provider has its own row. Eligibility describes routing for this interface. A particular run can also require file or session support.
-
-Only endpoints in `access.observedHubs` on the requested page receive a HEAD request. The report shows the configured position and URL origin. A response, including a redirect or an HTTP error, proves reachability only. The hub does not follow redirects. A failed request or three-second timeout appears as unreachable.
+For a local test without credentials, use the [release checklist](../examples/telegram/README.md#local-telegram-release-checklist). See [billing](operations/billing.md) for priced forms and [administration](operations/administration.md) for master commands.

@@ -2,6 +2,8 @@
 
 This example runs a cmd-hub gateway with the Telegram UI and a separate cmd-node. Try a greeting command with typed arguments, a counter with live controls and session persistence, or the Sales Review Bot with CSV uploads and credit billing.
 
+For a token-free first run, follow the [local quickstart](../../docs/README.md#run-a-local-command). See [guided flows](../../docs/telegram-flows.md) to adapt the bot and [billing](../../docs/operations/billing.md) to understand the credit ledger.
+
 ## Start the application
 
 Run these commands from the repository root.
@@ -47,17 +49,13 @@ Open the command examples from the Telegram home screen. `/greet` asks for a nam
 
 ## Customize the welcome banner
 
-The example config includes a default description and a Russian translation under `welcomeBanner`. Edit the text in your local config. The stand syncs it on startup, or you can publish it separately while the bot process is offline.
+The example config includes a default description and a Russian translation under `welcomeBanner`. Edit the text in your local config. The bot syncs it on startup, or you can publish it separately while the bot process is offline.
 
 ```fish
 pnpm --filter @cmd-hub/telegram-example run banner
 ```
 
 The description appears in an empty private chat before the user presses Start. To display an image above it, select the bot in BotFather, open **Edit Description Picture**, and upload the [sample banner](assets/welcome-banner.jpg) or your own image. [Telegram bot description and media](https://core.telegram.org/bots/features#about-text-description-and-profile-media)
-
-The sample illustration was created with the built-in ImageGen tool using this prompt.
-
-> Create a wide landscape 16:9 Russian-language-neutral Telegram empty-chat description image for a sales review bot. Text-free editorial illustration: two contrasting monthly sales columns, a subtle orange return arrow, and a clean CSV report sheet. Deep midnight navy, cream and warm orange, generous margins for cropping, recognizable at small chat size. No letters, numerals, logos, pseudo-text, or watermark.
 
 ## Demo walkthrough
 
@@ -104,7 +102,7 @@ pnpm --filter @cmd-hub/telegram-example run smoke --suite telegram-release
 - [ ] As master, inspect both availability pages and an out-of-range request. Each of the ten fixture commands should appear once across the first two pages. Page 999 should return page one.
 - [ ] As a regular tester, request page two and attempt an administrative ban. Expect no report, confirmation code or account change.
 
-See the [local results and live testing limits](../../docs/telegram-workflows-report.md#local-release-verification).
+See the [local results and live testing limits](../../docs/releases/verification.md#telegram-walkthrough).
 
 ### Local provider reconciliation
 
@@ -118,7 +116,7 @@ pnpm --filter @cmd-hub/storage-mongo exec jest --runInBand src/__tests__/renewal
 pnpm --filter @cmd-hub/ui-telegram exec jest --runInBand src/__tests__/stars-reconciliation.test.ts src/__tests__/telegram-billing.test.ts
 ```
 
-The first smoke checks cancellation, missed and repeated payments, refund ordering and renewal replacement. Expect zero net RUB and 24 net XTR. The federation smoke uses separate orders and a synthetic conversion rate to verify spending, attribution and operator settlement. The focused suites cover disputed payments, refund history, automatic and manual review modes and transaction recovery. See the [sanitized results](../../docs/superpowers/specs/2026-12-30-billing-and-credits-design.md#local-provider-reconciliation-2027-01-01).
+The first smoke checks cancellation, missed and repeated payments, refund ordering and renewal replacement. Expect zero net RUB and 24 net XTR. The federation smoke uses separate orders and a synthetic conversion rate to verify spending, attribution and operator settlement. The focused suites cover disputed payments, refund history, automatic and manual review modes and transaction recovery. See the [sanitized results](../../docs/releases/verification.md#provider-reconciliation).
 
 ## Operator payouts
 

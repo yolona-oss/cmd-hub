@@ -1,10 +1,12 @@
-# cmd-hub v2.0.0
+# cmd-hub
 
-cmd-hub runs bot commands across a hub and connected execution nodes. The hub owns the command catalog, checks access and serves UI plugins. Nodes advertise commands and execute eligible requests over gRPC with mTLS.
+Build Telegram and web applications that run commands on one or more worker nodes. Define arguments once in TypeScript. The hub uses them to build forms and route requests. The node validates the arguments and runs the command.
+
+**[Documentation](docs/README.md)** · [Install the SDK](docs/sdk.md) · [Telegram example](examples/telegram/README.md) · [v2.0.0 release notes](docs/releases/v2.0.0.md)
 
 ## Try it locally
 
-Use Node.js 24 and pnpm 10.33.0 from a checkout. This local smoke test starts a hub, a node and a temporary MongoDB instance. It uses simulated Telegram updates and needs no bot token.
+From a checkout with Node.js 24 and pnpm 10.33.0, run the [local quickstart](docs/README.md#run-a-local-command). No bot token or external database is needed.
 
 ```fish
 pnpm install --frozen-lockfile
@@ -12,77 +14,21 @@ pnpm --filter @cmd-hub/telegram-example... run build
 pnpm --filter @cmd-hub/telegram-example run smoke --suite telegram-release
 ```
 
-See the [SDK guide](docs/sdk.md) to install the seven packages, the [v2.0.0 release notes](docs/v2.0.0-release-notes.md) for compatibility changes and the [migration runbook](docs/identity-migration.md) before upgrading an existing deployment.
+The test starts a hub, an execution node and temporary MongoDB. It dispatches greetings, checks permissions and runs two counters using simulated Telegram input.
 
-## Architecture
+## Build an application
 
-```
-┌──────────────────────────────────────────────────────────────┐
-│                    cmd-hub (gateway)                         │
-│                                                              │
-│   UI plugin ──▶  CmdDispatcher  ──▶  built-ins               │
-│   (Telegram,                │                                │
-│    web, CLI...)             └──▶  node router                │
-│                                     │                        │
-│                                     │   gRPC + mTLS          │
-│                                     ▼                        │
-│                         ┌──────────────────────┐             │
-│                         │  CmdNodeRegistry +   │             │
-│                         │  ManifestAggregator  │             │
-│                         └──────────┬───────────┘             │
-└────────────────────────────────────┼─────────────────────────┘
-                                     │
-                     ┌───────────────┼───────────────┐
-                     ▼               ▼               ▼
-               ┌───────────┐   ┌───────────┐   ┌────────────┐
-               │ scraper-  │   │ other-    │   │ MongoDB    │
-               │ node      │   │ node      │   │ (+ GridFS) │
-               └───────────┘   └───────────┘   └────────────┘
-```
+- [Write a typed command](docs/sdk.md#write-a-command) and test its handler locally.
+- [Choose which commands to expose](docs/architecture/access.md) and connect [Telegram](docs/telegram-flows.md) or the [web UI](plugins/ui/web/README.md).
+- [Provision a node](docs/node-deployment.md) with mutual TLS. The example uses insecure loopback connections for development.
+- [Review the migration runbook](docs/identity-migration.md) **before** starting v2.0.0 on v1 data. The migration removes web-only accounts.
 
-Two tiers: a **cmd-hub** process hosting UI plugins, and N **cmd-node** processes running commands. Every command declares `{name, compatibility_id, version}` in its manifest; the hub forms routing pools from compatible declarations and round-robins across peers.
+The [architecture guide](docs/architecture/README.md) explains how the hub handles access, routing and state. Billing and operator federation are optional.
 
-See [`AGENTS.md`](AGENTS.md) for the repository layout and [`docs/roadmap.md`](docs/roadmap.md) for deferred work.
+## Contribute
 
-## Repository layout
-
-```
-packages/
-  common/      Shared primitives: Application, Phase, capabilities, decorators.
-  core/        CmdHubApp, dispatcher, command processor and built-ins.
-  transport/   gRPC bindings, ManifestAggregator, CommandPool, FileService.
-  node/        Node-side: CmdNodeApp, HubClient, InvokeServer.
-
-plugins/
-  storage/mongo/   MongoDB middleware: connection, repos, GridFS file backend.
-  ui/telegram/     Telegram UI plugin (Telegraf, proxy support).
-  ui/cli/          CLI UI plugin.
-  ui/web/          Web UI plugin.
-
-examples/
-  telegram/       Telegram starter with hub, node, sample services, and smoke scenarios.
-
-docs/
-  sdk.md          Installation and release verification.
-  roadmap.md        Deferred work (external PKI, CSFLE, S3, metric-aware routing).
-```
-
-## Getting started (operator)
-
-Start the [Telegram example](examples/telegram/README.md) to try the hub, node, and sample services together. Use the [node deployment guide](docs/node-deployment.md) to provision your own node.
-
-## Getting started (plugin author)
-
-Use the [typed command example](docs/sdk.md#write-a-command) and the [Telegram hub composition](examples/telegram/src/hub/app.ts) to connect commands and UI plugins. The [core package overview](packages/core/README.md) lists the available SDK components.
-
-## Running the tests
-
-```fish
-pnpm run build
-pnpm run test
-pnpm run check:sdk
-```
+See the [contributor guide](docs/contributing/README.md) for workspace layout, builds and tests. The [roadmap](docs/roadmap.md) tracks possible future work.
 
 ## License
 
-ISC (see individual `package.json` files).
+ISC. See individual package manifests.
