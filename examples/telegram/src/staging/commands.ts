@@ -20,7 +20,7 @@ export const readDocument = CmdOneShot({
 })
 
 class LinkArgs {
-    @CmdArg({ required: true, description: 'Paste a URL such as https://example.org/docs.' })
+    @CmdArg({ required: true, description: 'Paste a URL such as https://example.org/docs.', validator: raw => URL.canParse(raw) })
     url!: string
 }
 

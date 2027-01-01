@@ -135,6 +135,11 @@ export class FormProvider {
                         : `Run price: ${item.credits} credits. Open /credits to top up.`
                     return { text, covered: item.covered }
                 },
+                {
+                    slice,
+                    check: (current, values, documents, signal) =>
+                        this.deps.dispatcher.preflight(command, current, 'telegram', values, documents, signal),
+                },
             ),
             restorablePaths,
         }

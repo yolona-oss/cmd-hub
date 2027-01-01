@@ -244,3 +244,92 @@ it.each([false, true])('refreshes and reconfirms batch funding after top-up (par
     await new Promise<void>(resolve => setImmediate(resolve))
     expect(run.mock.calls.map(([, action]) => action.command)).toEqual(['report', 'another'])
 })
+
+describe('advisory node feedback', () => {
+    const home: TelegramFlowConfig = {
+        home: 'home',
+        screens: { home: { text: 'Start', rows: [[{ kind: 'form', command: 'report', label: 'Open' }]] } },
+    }
+    const settle = () => new Promise<void>(resolve => setImmediate(resolve))
+
+    function open(command: string, check: jest.Mock, ru = false) {
+        const form = generateTelegramForm(command, 'Report', argBranch({
+            title: argLeaf({ required: true }), file: argLeaf({ displayHint: 'telegram:document' }),
+        }), new Map([['title', 'draft']]), ru, undefined, undefined, undefined, undefined, undefined,
+        undefined, undefined, { slice: 'args', check })
+        form.answers.set('flow-page:title', '2')
+        form.answers.set('file', 'private-token')
+        return form
+    }
+
+    it.each(['en', 'ru'])('keeps the original actions and shows only localized field feedback (%s)', async locale => {
+        const check = jest.fn().mockResolvedValue(['args/title', 'args/file', 'unknown'])
+        const { flow, context, button, edit, run } = fixture({ 0: home, 2: async () => open('report', check, locale === 'ru') })
+        const ctx = context('/start')
+        ctx.manager.locale = locale as 'ru' | 'en'
+        await flow.message(ctx)
+        await flow.callback(ctx, button())
+        await settle()
+        expect(check).toHaveBeenCalledWith(ctx, new Map([['args/title', 'draft']]), ['args/file'], expect.anything())
+        const feedback = edit.mock.calls.at(-1)!
+        expect(feedback[3]).toContain(locale === 'ru' ? 'Исправьте поля в настройках' : 'Correct these fields in Settings')
+        expect(feedback[3]).toContain('title')
+        expect(feedback[3]).not.toMatch(/private-token|unknown|draft|args\//)
+        expect(feedback[4]).toEqual(edit.mock.calls[0][4])
+        const submit = feedback[4].reply_markup.inline_keyboard.at(-2)[0].callback_data
+        await flow.callback(ctx, submit)
+        await settle()
+        expect(run).toHaveBeenCalledTimes(1)
+        expect(check).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['edit', 'close'])('ignores a late response after %s', async action => {
+        let finish!: (paths: string[]) => void
+        const check = jest.fn().mockResolvedValue([])
+            .mockImplementationOnce(() => new Promise<string[]>(resolve => { finish = resolve }))
+        const { flow, context, start, button, edit } = fixture({ 0: home, 2: async () => open('report', check) })
+        await start()
+        if (action === 'edit') {
+            await flow.callback(context(''), button())
+            await flow.message(context('replacement'))
+            expect(check.mock.calls[1][1].get('args/title')).toBe('replacement')
+        } else await flow.message(context('/menu'))
+        expect(check.mock.calls[0][3].aborted).toBe(true)
+        const count = edit.mock.calls.length
+        finish(['args/title'])
+        await settle()
+        expect(edit.mock.calls).toHaveLength(count)
+    })
+
+    it('keeps batch review usable when only one entry rejects a field and another times out', async () => {
+        const matches = ['valid', 'invalid', 'slow', 'legacy'].map(command => ({
+            command, label: '/' + command, input: { arg: 'title', value: 'https://example.test' },
+        }))
+        const checks = {
+            valid: jest.fn().mockResolvedValue([]), invalid: jest.fn().mockResolvedValue(['args/title']),
+            slow: jest.fn().mockRejectedValue(new Error('deadline')), legacy: jest.fn().mockResolvedValue(undefined),
+        }
+        const { flow, context, edit, reply, run } = fixture({
+            0: config, 2: async (_ctx, command) => open(command, checks[command as keyof typeof checks]),
+            3: async () => matches,
+        })
+        const tap = async (label: string) => {
+            const rendered = edit.mock.calls.at(-1)?.[4] ?? reply.mock.calls.at(-1)?.[1]
+            const item = rendered.reply_markup.inline_keyboard.flat().find((b: { text: string }) => b.text === label)
+            await flow.callback(context(''), item.callback_data)
+        }
+        await flow.message(context('/start'))
+        await flow.message(context('https://example.test'))
+        await tap('Select several')
+        for (const match of matches) await tap(match.label)
+        await tap('Review selected (4)')
+        await settle()
+        for (const check of Object.values(checks)) expect(check).toHaveBeenCalledTimes(1)
+        expect(edit.mock.calls.at(-1)![3]).toContain('/invalid · title')
+        expect(edit.mock.calls.at(-1)![3]).not.toMatch(/deadline|\/(valid|slow|legacy) · title/)
+        expect(run).not.toHaveBeenCalled()
+        await tap('Run batch')
+        await settle()
+        expect(run).toHaveBeenCalledTimes(4)
+    })
+})

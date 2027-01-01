@@ -41,6 +41,13 @@ type NodeManifest = CmdHubProto.NodeManifest
 type ProtoCommand = CmdHubProto.Command
 type InvokeStart = CmdHubProto.InvokeStart
 
+function preflightFields(tree: ArgTree) {
+    const paths = Array.from(walkArgLeaves(tree))
+        .filter(({ leaf }) => leaf.validator && !isInputDocument(leaf))
+        .map(({ pathKey }) => pathKey)
+    return { paths }
+}
+
 function isInputDocument(leaf: ArgLeaf): boolean {
     return leaf.type === 'string' && leaf.displayHint === 'telegram:document'
 }
@@ -299,6 +306,7 @@ export class CmdNodeApp<Cfg = unknown> extends Application<Cfg> {
                 version: meta.version,
                 description: meta.description,
                 args: treeToProto(tree),
+                preflightFields: preflightFields(tree),
                 aliases: [],
                 requires: (meta.requires ?? []).map(k => k as string),
             }
@@ -316,6 +324,7 @@ export class CmdNodeApp<Cfg = unknown> extends Application<Cfg> {
                 version: spec.version,
                 description: spec.description,
                 args: treeToProto(tree),
+                preflightFields: preflightFields(tree),
                 aliases: [],
                 requires: (spec.requires ?? []).map(k => k as string),
             })

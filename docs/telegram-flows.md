@@ -43,6 +43,14 @@ const commandCatalog = {
 
 Telegram uses sections as filters and searches command names, descriptions, labels, and the account's aliases. Web autocomplete uses the same role-filtered command menu and shows its labels and sections. Developers of other adapters can call `dispatcher.commandMenuFor()`; the CLI command and completion workflow continues through its existing entry points.
 
+## Advisory field checks on Review
+
+Generated forms show Review immediately. If a compatible node rejects a supplied value, Review lists the field under a correction prompt. Open Settings to edit it. In a batch, open the named tool and edit its fields. Run stays available when funding and access permit. A timeout or an older node leaves Review unchanged.
+
+Declare a synchronous, side-effect-free `@CmdArg` validator on the node. For example, `@CmdArg({ validator: raw => URL.canParse(raw) })` checks URL syntax. The hub checks access and selects a live provider before sending only the declared validator inputs. Document references and contents stay out of Review requests. The node returns field paths, so write clear field descriptions for users who need to correct a value.
+
+Review does not reserve credits or select the execution provider. Submission uses current access, pricing, balance and provider availability. To disable checks, [withdraw the node capability](node-deployment.md#rolling-out-advisory-validation) or roll back the Telegram integration independently.
+
 ## Drafts, history, and presets
 
 Mongo storage publishes draft and activity repositories. The bot stores one unfinished generated form per account and bot for 24 hours after the 30-minute idle period. Opening a form after a restart loads the current command contract and checks eligibility again. The in-memory flow also works with a storage driver that supplies neither repository.

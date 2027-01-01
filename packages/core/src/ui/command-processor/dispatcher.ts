@@ -243,6 +243,16 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
         return undefined
     }
 
+    async preflight(
+        command: string, ctx: BaseUIContext, ui: string, values: ReadonlyMap<string, string>,
+        documents: readonly string[], signal: AbortSignal,
+    ): Promise<string[] | undefined> {
+        if (!this._remoteInvoker || signal.aborted || await this.checkAccess(command, ctx, ui)) return
+        const local = this.tryGetInvokable(command)
+        if (local && isOneShot(local.invokable)) return
+        return this._remoteInvoker.preflight(command, ui, values, documents, signal)
+    }
+
     async quoteBatch(commands: readonly string[], ctx: UIContextType, ui: string): Promise<BatchCreditQuote | undefined> {
         const ledger = this._repos?.billingLedger
         if (!ledger || !commands.some(command => this.catalog?.priceFor(command))) return undefined

@@ -6,6 +6,7 @@ export interface AggregatedCommand extends BaseCommandIdentity {
      *  (single-arg command) or a branch (multiple arguments). */
     args: ArgTree
     aliases: string[]
+    preflightPaths?: readonly string[]
     requires?: readonly string[]
 }
 
