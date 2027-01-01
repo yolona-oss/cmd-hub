@@ -88,7 +88,7 @@ export function registerSettlementCommands({ dispatcher, authorized, deps, stage
             const reference = args.getOrThrow('reference')
             const identity = { target, actor: ctx.manager.id, ui: ui.ContextType() }
             if (operation === 'approve') {
-                const statement = (await store.listForOperator(target)).find(item => item.periodId === reference && item.state === 'draft')
+                const statement = (await store.listForOperator(target, reference)).find(item => item.periodId === reference && item.state === 'draft')
                 if (!statement) { await ctx.reply('Draft statement is unavailable.'); return }
                 const code = stage({ ...identity, oper: 'approve-statement', statementPeriodId: reference })
                 await ctx.reply(`Approve ${statement.periodId} · ${target} · ${statement.minorUnits} ${statement.currency} minor units. Confirm with /admin_confirm ${code}`)

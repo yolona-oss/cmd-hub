@@ -62,7 +62,7 @@ export interface OperatorStatements {
     reserveTransfer(managerId: string, currency: string, provider: string): Promise<OperatorTransfer | undefined>
     finishTransfer(id: string, outcome: Exclude<OperatorTransferOutcome, { status: 'pending' }>): Promise<void>
     closePeriod(period: OperatorPeriod): Promise<boolean>
-    listForOperator(managerId: string): Promise<OperatorStatement[]>
+    listForOperator(managerId: string, periodId?: string): Promise<OperatorStatement[]>
     drafts(): Promise<OperatorStatement[]>
     approve(periodId: string, managerId: string): Promise<boolean>
     payoutBalance(managerId: string, currency: string): Promise<{ minorUnits: string; minimum: number }>
