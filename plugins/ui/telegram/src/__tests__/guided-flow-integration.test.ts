@@ -22,7 +22,9 @@ class BatchArgs extends ReportArgs {
     audience!: string
 }
 
-it.each(['custom', 'catalog', 'link', 'links', 'batch', 'history', 'document', 'remote-document', 'list'])('dispatches input from an authenticated private chat using a %s form', async mode => {
+it.each(['custom', 'catalog', 'link', 'links', 'batch', 'history', 'document', 'remote-document', 'list', 'batch-ru', 'remote-document-ru'])('dispatches input from an authenticated private chat using a %s form', async scenario => {
+    const ru = scenario.endsWith('-ru')
+    const mode = scenario.replace(/-ru$/, '')
     const dispatcher = new CmdDispatcher<TgContext>()
     let complete!: (title: string) => void
     const result = new Promise<string>(resolve => { complete = resolve })
@@ -74,7 +76,7 @@ it.each(['custom', 'catalog', 'link', 'links', 'batch', 'history', 'document', '
     })
     const manager: ManagerRecord = {
         id: 'manager', userId: 3, identities: [{ kind: 'telegram', externalId: '3' }],
-        status: 'active', locale: 'en', name: 'Test', accountId: 'account',
+        status: 'active', locale: ru ? 'ru' : 'en', name: 'Test', accountId: 'account',
         online: false, useGreeting: false, messageWidth: null,
     }
     const repo = { findByTelegramId: jest.fn(async () => manager) }
@@ -195,14 +197,14 @@ it.each(['custom', 'catalog', 'link', 'links', 'batch', 'history', 'document', '
         }
         if (usesDocument) {
             await say('/start')
-            await tap('Tools')
+            await tap(ru ? 'Команды' : 'Tools')
             await tap('/report')
             await ui.bot.handleUpdate({
                 update_id: ++updateId,
                 message: { ...message, message_id: updateId, document: { file_id: 'incoming', file_unique_id: 'unique', file_name: 'input.txt', file_size: 12 } },
             })
-            expect(buttons.map(button => button.text)).toContain('title · File attached')
-            await tap('Run')
+            expect(buttons.map(button => button.text)).toContain(ru ? 'title · Файл прикреплён' : 'title · File attached')
+            await tap(ru ? 'Запустить' : 'Run')
             await expect(result).resolves.toBe('Report input')
             await new Promise<void>(resolve => setImmediate(resolve))
             expect(backend.delete).toHaveBeenCalledTimes(1)
@@ -211,28 +213,28 @@ it.each(['custom', 'catalog', 'link', 'links', 'batch', 'history', 'document', '
         }
         if (mode === 'batch') {
             await say('/start')
-            await tap('Tools')
+            await tap(ru ? 'Команды' : 'Tools')
             await tap('/report')
             await say('Original draft')
             await say('/menu')
             await say(url)
-            await tap('Select several')
+            await tap(ru ? 'Выбрать несколько' : 'Select several')
             await tap('/report')
             await tap('/another')
             expect(report).not.toHaveBeenCalled()
             expect(another).not.toHaveBeenCalled()
-            await tap('Review selected (2)')
-            expect(buttons.map(button => button.text)).not.toContain('Run batch')
-            await tap('/another · Needs input')
+            await tap(ru ? 'Проверить выбранные (2)' : 'Review selected (2)')
+            expect(buttons.map(button => button.text)).not.toContain(ru ? 'Запустить пакет' : 'Run batch')
+            await tap(ru ? '/another · Нужны параметры' : '/another · Needs input')
             await say('Discard this edit')
-            await tap('Discard edits')
-            expect(buttons.map(button => button.text)).toContain('/another · Needs input')
-            await tap('/another · Needs input')
+            await tap(ru ? 'Отменить правки' : 'Discard edits')
+            expect(buttons.map(button => button.text)).toContain(ru ? '/another · Нужны параметры' : '/another · Needs input')
+            await tap(ru ? '/another · Нужны параметры' : '/another · Needs input')
             await say('Editors')
-            await tap('Return to batch')
+            await tap(ru ? 'К списку команд' : 'Return to batch')
             expect(report).not.toHaveBeenCalled()
             expect(another).not.toHaveBeenCalled()
-            const confirm = button('Run batch')
+            const confirm = button(ru ? 'Запустить пакет' : 'Run batch')
             const beforeConfirm = api.mock.calls.length
             await Promise.all([tapToken(confirm), tapToken(confirm)])
             await expect(result).resolves.toBe(url)
@@ -242,18 +244,19 @@ it.each(['custom', 'catalog', 'link', 'links', 'batch', 'history', 'document', '
             expect(another.mock.calls[0][0].get('audience')).toBe('Editors')
             const messages = api.mock.calls.slice(beforeConfirm).filter(([method]) => method === 'sendMessage')
             expect(messages).toHaveLength(1)
-            expect(messages[0][1]).toMatchObject({ text: expect.stringMatching(/Batch results[\s\S]*✓ \/report[\s\S]*✓ \/another/) })
-            const again = button('Again · /report')
-            await tap('Save preset · /another')
+            expect(messages[0][1]).toMatchObject({ text: expect.stringContaining(ru ? 'Итоги пакетного запуска' : 'Batch results') })
+            expect(messages[0][1]).toMatchObject({ text: expect.stringMatching(/✓ \/report[\s\S]*✓ \/another/) })
+            const again = button(ru ? 'Повторить · /report' : 'Again · /report')
+            await tap(ru ? 'Сохранить пресет · /another' : 'Save preset · /another')
             await say('Editors report')
-            await tap('Save preset')
+            await tap(ru ? 'Сохранить пресет' : 'Save preset')
             expect(Array.from(records.values()).find(record => record.kind === 'preset')).toMatchObject({
                 name: 'Editors report', command: 'another',
             })
             await tapToken(again)
-            expect(buttons.map(item => item.text)).toContain('Replace form')
+            expect(buttons.map(item => item.text)).toContain(ru ? 'Заменить форму' : 'Replace form')
             await say('/menu')
-            await tap('Continue form')
+            await tap(ru ? 'Продолжить форму' : 'Continue form')
             expect(buttons.map(button => button.text)).toContain('title · Original draft')
             return
         }

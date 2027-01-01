@@ -1,6 +1,6 @@
 import 'reflect-metadata'
 import { setTimeout as delay } from 'node:timers/promises'
-import { CAP_BillingLedger, CAP_OperatorStatements, CAP_OperatorTransferProvider, CAP_ManagerRepo, CmdArgumentProxy, accountPrincipalKey, argBranch, requireCap, type BaseUIContext, type FileHandle, type IUI } from '@cmd-hub/common'
+import { CAP_BillingLedger, CAP_OperatorStatements, CAP_OperatorTransferProvider, CAP_ManagerRepo, CmdArgumentProxy, accountPrincipalKey, argBranch, requireCap, type BaseUIContext, type FileHandle, type IUI, type ManagerRecord } from '@cmd-hub/common'
 import { CAP_InvocationSessionSeeder, CAP_RemoteCmdInvoker, CmdDispatcher, type CmdHubApp } from '@cmd-hub/core'
 import { TelegramUI } from '@cmd-hub/ui-telegram'
 import { applicationProfile } from '../hub/catalog'
@@ -34,6 +34,7 @@ function installFederationFixtures(hub: CmdHubApp) {
 
 async function smoke(name: string) {
     const suite = loadScenario(name)
+    const telegramContext = suite.billingSmoke || suite.reportBot
     const profile: HubProfile = suite.reportBot ? applicationProfile : {
         billing: suite.billingSmoke,
         commandCatalog: suite.commandCatalog,
@@ -55,7 +56,7 @@ async function smoke(name: string) {
             federationRequires: TelegramUI['federationRequires']
             onAppAttach(): Promise<void>
         } = {
-            ContextType: () => suite.billingSmoke || suite.reportBot ? 'telegram' : 'staging-smoke',
+            ContextType: () => telegramContext ? 'telegram' : 'staging-smoke',
             federationRequires: new TelegramUI().federationRequires,
             dispatcher,
             async onAppAttach() { dispatcher.done() },
@@ -90,8 +91,12 @@ async function smoke(name: string) {
             return { identity: await provisionNode(hub, owner?.id), scenario: name }
         }, async () => {
             if (suite.smoke) {
-                const manager = (suite.billingSmoke || suite.reportBot) && await requireCap(hub, CAP_ManagerRepo).signupWithTelegram({
+                const manager = telegramContext && await requireCap(hub, CAP_ManagerRepo).signupWithTelegram({
                     externalId: '12345', name: 'Billing tester', locale: 'en',
+                })
+                const privateChat = (actor: ManagerRecord) => ({
+                    type: 'telegram', manager: actor, chat: { type: 'private' },
+                    reply: async (message: string) => { output += message },
                 })
                 await suite.smoke({
                     hub,
@@ -102,20 +107,21 @@ async function smoke(name: string) {
                         delay(5000, undefined, { ref: false }).then(() => { throw new Error('The UI did not receive an output file') }),
                     ]),
                     managerId: manager ? manager.id : undefined,
+                    typeCommand: async (text, id) => {
+                        const actor = await requireCap(hub, CAP_ManagerRepo).findById(id)
+                        if (!actor) throw new Error('Unknown staging tester')
+                        return dispatcher.handleCommand(text.slice(1).split(' ')[0], text, privateChat(actor), ui)
+                    },
                     invoke: async (command, args, inputFiles, otherManagerId) => {
                         const actor = otherManagerId ? await requireCap(hub, CAP_ManagerRepo).findById(otherManagerId) : manager
                         if (!actor) return requireCap(hub, CAP_RemoteCmdInvoker).invoke({
                             command, args, inputFiles, userId: 'staging-smoke', uiName: ui.ContextType(),
                             uiHandle: { ctx: {}, uiImpl: ui },
                         })
-                        const ctx = {
-                            type: 'telegram', manager: actor, chat: { type: 'private' },
-                            reply: async (text: string) => { output += text },
-                        }
                         const raw = new Map(Object.entries(args))
                         return dispatcher.executeCompiled(accountPrincipalKey(actor), {
                             command, proxy: new CmdArgumentProxy(raw, dispatcher.getCommandTree(command) ?? argBranch({})), raw, inputFiles,
-                        }, ctx, ui)
+                        }, privateChat(actor), ui)
                     },
                 })
                 if (suite.federationSmoke) {

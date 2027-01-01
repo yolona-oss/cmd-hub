@@ -29,7 +29,22 @@ Plain slash commands still use the existing typed command route. The guided flow
 - Optional costs, plans, balance prompts, and top-up continuation need the Billing and Credits capability. Admin and My node actions belong to Administration and Operator Tools.
 - Active controls and result button tokens are process-local. Persisted runs and presets can be reopened from Home after a restart. Background progress updates edit the existing panel. Opening a job from Active Jobs brings its panel to the end of the chat.
 
-## Verification
+## Local release verification
+
+**No live Telegram bot or client was tested for this release walkthrough.** On 2027-01-01, the maintainer selected local verification only. The tested code is `97ccfdb`. Telegram updates, downloads and Bot API calls were simulated. The smoke scenarios used a local hub, node, gRPC and temporary MongoDB. See the [reproduction checklist](../examples/telegram/README.md#local-telegram-release-checklist).
+
+| Local exercise | Expected | Observed |
+| --- | --- | --- |
+| English and Russian generated forms | Show the localized file review and release the staged document after execution | Both locales accepted the attachment and cleaned it up once. A separate GridFS smoke delivered all 18 bytes to the node. |
+| Batch correction and duplicate confirmation | Discard an edit, accept the correction and run each command once | Both locales produced one summary, retained the preset and reopened the original draft. |
+| Draft recovery | Keep only allowed answers and isolate drafts by account and bot | A new flow restored the allowed answer. A separate storage test disconnected MongoDB and reopened the draft with a fresh repository. |
+| Typed commands and concurrent jobs | Dispatch named arguments and isolate each account's saved count | The dispatcher greeted Ada and Анна. Both concurrent counters saved three steps. |
+| Master pagination | Preserve rows across pages and handle an invalid page | All ten probe commands appeared once across two pages. Page 999 returned the first page. |
+| Forbidden actions | Deny a regular tester access to availability and ban preparation | Neither command succeeded. No report or confirmation appeared and the target remained active. |
+
+Client rendering, real update delivery, live file transfers, panel behavior on devices and a full bot process restart remain unverified. Earlier observations below refer to previous work.
+
+## Earlier verification
 
 Live staging feedback covered document execution, batch editing and results, active job controls, generated field prompts, and opening saved presets. The [staging checklist](../examples/telegram/README.md#staging-checks) documents the Telegram scenarios.
 
