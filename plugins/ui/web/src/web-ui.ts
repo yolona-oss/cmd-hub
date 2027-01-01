@@ -3,6 +3,7 @@ import http from 'http'
 import path from 'path'
 import { Server as SocketIOServer, Socket } from 'socket.io'
 import { z } from 'zod'
+import { WebSessions, SESSION_TTL_MS, LOGIN_TTL_MS } from './web-sessions'
 import { verifyTelegramLogin } from './telegram-login'
 
 import { WebContext } from './types/context'
@@ -73,8 +74,6 @@ const WebTextKind: UiUiMessageKindPlugin<{ text: string }, string> = {
 
 const SESSION_COOKIE = '__Host-cmdhub-session'
 const LOGIN_COOKIE = '__Host-cmdhub-login'
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000
-const LOGIN_TTL_MS = 5 * 60 * 1000
 const cookieOptions = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' } as const
 
 function readCookie(header: string | undefined, name: string): string | undefined {
@@ -108,11 +107,16 @@ export class WebUI extends BaseUI<WebContext> {
     })
 
     private yookassaNotifications?: YooKassaNotifications
+    private readonly sessions = new WebSessions(
+        id => this.requireRepos('resolveSession').manager.findById(id),
+        token => {
+            for (const socket of this.sockets.values()) {
+                if (socket.sessionToken === token) socket.disconnect(true)
+            }
+        },
+    )
     private loginConfig?: { origin: string; botUsername: string; botToken: string }
-    private readonly sessions = new Map<string, { managerId: string; expiresAt: number }>()
-    private readonly loginAttempts = new Map<string, number>()
-    private readonly usedAssertions = new Map<string, number>()
-    private sweepTimer?: ReturnType<typeof setInterval>
+
 
     constructor(
         port: number,
@@ -213,27 +217,13 @@ export class WebUI extends BaseUI<WebContext> {
             })
         })
 
-        this.sweepTimer = setInterval(() => {
-            const now = Date.now()
-            for (const [token, session] of this.sessions) {
-                if (session.expiresAt <= now) this.revokeSession(token)
-            }
-            for (const store of [this.loginAttempts, this.usedAssertions]) {
-                for (const [key, expiresAt] of store) {
-                    if (expiresAt <= now) store.delete(key)
-                }
-            }
-        }, 60_000)
-        this.sweepTimer.unref()
+        this.sessions.start()
         this.isActive = true
     }
 
     async terminate(): Promise<void> {
         if (!this.isActive) return
-        clearInterval(this.sweepTimer)
-        this.sessions.clear()
-        this.loginAttempts.clear()
-        this.usedAssertions.clear()
+        this.sessions.stop()
         this.io.close()
         this.server.close()
         await this.terminatePlugins()
@@ -273,7 +263,7 @@ export class WebUI extends BaseUI<WebContext> {
         })
 
         this.app.get('/api/auth/session', async (req, res) => {
-            const manager = await this.resolveSession(readCookie(req.headers.cookie, SESSION_COOKIE))
+            const manager = await this.sessions.resolve(readCookie(req.headers.cookie, SESSION_COOKIE))
             if (!manager) {
                 res.sendStatus(401)
                 return
@@ -287,9 +277,7 @@ export class WebUI extends BaseUI<WebContext> {
                 return
             }
             const previous = readCookie(req.headers.cookie, LOGIN_COOKIE)
-            if (previous) this.loginAttempts.delete(previous)
-            const attempt = crypto.randomBytes(32).toString('hex')
-            this.loginAttempts.set(attempt, Date.now() + LOGIN_TTL_MS)
+            const attempt = this.sessions.beginLogin(previous)
             res.cookie(LOGIN_COOKIE, attempt, { ...cookieOptions, maxAge: LOGIN_TTL_MS })
             res.json({ attempt, botUsername: config.botUsername })
         })
@@ -301,17 +289,15 @@ export class WebUI extends BaseUI<WebContext> {
             }
             const attempt = readCookie(req.headers.cookie, LOGIN_COOKIE)
             const now = Date.now()
-            if (!attempt || req.body?.attempt !== attempt || (this.loginAttempts.get(attempt) ?? 0) <= now) {
+            if (!attempt || req.body?.attempt !== attempt || !this.sessions.isPending(attempt, now)) {
                 res.status(401).json({ error: 'Your login attempt expired. Reload the page and try again.' })
                 return
             }
             const identity = verifyTelegramLogin(req.body?.user, config.botToken, now)
-            if (!identity || (this.usedAssertions.get(identity.assertion) ?? 0) > now) {
+            if (!identity || !this.sessions.consume(attempt, identity, now)) {
                 res.status(401).json({ error: 'Telegram sign-in could not be verified.' })
                 return
             }
-            this.loginAttempts.delete(attempt)
-            this.usedAssertions.set(identity.assertion, identity.expiresAt)
             res.clearCookie(LOGIN_COOKIE, cookieOptions)
 
             const manager = await this.requireRepos('Telegram sign-in').manager.signupWithTelegram({
@@ -323,10 +309,7 @@ export class WebUI extends BaseUI<WebContext> {
                 return
             }
             const previous = readCookie(req.headers.cookie, SESSION_COOKIE)
-            if (previous) this.revokeSession(previous)
-
-            const token = crypto.randomBytes(32).toString('hex')
-            this.sessions.set(token, { managerId: manager.id, expiresAt: Date.now() + SESSION_TTL_MS })
+            const token = this.sessions.create(manager.id, previous)
             res.cookie(SESSION_COOKIE, token, { ...cookieOptions, maxAge: SESSION_TTL_MS })
             res.json({ ok: true })
         })
@@ -337,13 +320,13 @@ export class WebUI extends BaseUI<WebContext> {
                 return
             }
             const token = readCookie(req.headers.cookie, SESSION_COOKIE)
-            if (token) this.revokeSession(token)
+            if (token) this.sessions.revoke(token)
             res.clearCookie(SESSION_COOKIE, cookieOptions)
             res.json({ ok: true })
         })
 
         this.app.get('/api/commands', async (req, res) => {
-            const manager = await this.resolveSession(readCookie(req.headers.cookie, SESSION_COOKIE))
+            const manager = await this.sessions.resolve(readCookie(req.headers.cookie, SESSION_COOKIE))
             if (!manager) {
                 res.sendStatus(401)
                 return
@@ -369,7 +352,7 @@ export class WebUI extends BaseUI<WebContext> {
         this.io.use(async (socket: AuthenticatedSocket, next) => {
             try {
                 const sessionToken = readCookie(socket.request.headers.cookie, SESSION_COOKIE)
-                const manager = await this.resolveSession(sessionToken)
+                const manager = await this.sessions.resolve(sessionToken)
                 if (!manager) return next(new Error('Invalid or expired session'))
                 socket.sessionToken = sessionToken
                 socket.manager = manager
@@ -552,7 +535,7 @@ export class WebUI extends BaseUI<WebContext> {
     }
 
     private async refreshSocket(socket: AuthenticatedSocket): Promise<boolean> {
-        const manager = await this.resolveSession(socket.sessionToken)
+        const manager = await this.sessions.resolve(socket.sessionToken)
         if (!manager || manager.id !== socket.manager?.id) {
             socket.disconnect(true)
             return false
@@ -572,28 +555,5 @@ export class WebUI extends BaseUI<WebContext> {
             isService: this.dispatcher.isService(c.command),
             args: flattenTree(c.argsTree),
         }))
-    }
-
-    private async resolveSession(token: string | undefined): Promise<ManagerRecord | null> {
-        if (!token) return null
-        const session = this.sessions.get(token)
-        if (!session) return null
-        if (session.expiresAt <= Date.now()) {
-            this.revokeSession(token)
-            return null
-        }
-        const manager = await this.requireRepos('resolveSession').manager.findById(session.managerId)
-        if (manager?.status !== 'active' || session.expiresAt <= Date.now()) {
-            this.revokeSession(token)
-            return null
-        }
-        return this.sessions.has(token) ? manager : null
-    }
-
-    private revokeSession(token: string): void {
-        this.sessions.delete(token)
-        for (const socket of this.sockets.values()) {
-            if (socket.sessionToken === token) socket.disconnect(true)
-        }
     }
 }
