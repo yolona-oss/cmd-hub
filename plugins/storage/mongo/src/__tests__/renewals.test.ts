@@ -22,9 +22,9 @@ afterAll(async () => {
     await mongo?.stop()
 })
 
-async function prepare(accountId: string) {
+async function prepare(accountId: string, planId = 'basic') {
     await ledger.activateSubscription({
-        id: 'old', accountId, planId: 'basic', planVersion: 1, allowance: 1, paidAmount: amount,
+        id: 'old', accountId, planId, planVersion: 1, allowance: 1, paidAmount: amount,
         startsAt: new Date(time), expiresAt: new Date(time + 1000),
     })
     const quote = (await ledger.quoteRenewal(accountId, 'old'))!
@@ -55,6 +55,69 @@ it('deducts a verified renewal refund once and revokes only the reviewed term', 
     expect(await ledger.quoteRenewal(account, order.id)).toBeUndefined()
     const quote = (await ledger.quoteRenewal(account, 'old'))!
     expect((await ledger.prepareRenewal(account, 'replacement', provider, quote)).id).toBe('replacement')
+})
+
+it('replaces only an unclaimed Stars invoice after consent to a new plan price', async () => {
+    const plan = { id: 'repriced', version: 1, allowance: 1, amount, durationDays: 30, rolloverCap: 1 }
+    await ledger.publishPlan(plan)
+    const account = 'unclaimed'
+    const { order, quote } = await prepare(account, plan.id)
+    const claimed = await prepare('claimed', plan.id)
+    const referenced = await prepare('referenced', plan.id)
+    await ledger.rememberPaymentReference(referenced.order.id, provider, 'reference', true)
+    expect(await ledger.claimCheckout(claimed.order.id, 'claimed', provider, amount, 'query')).toBe(true)
+    const newPrice = { ...amount, units: 15 }
+    await ledger.publishPlan({ ...plan, version: 2, amount: newPrice })
+    const updated = (await ledger.quoteRenewal(account, 'old'))!
+    await expect(ledger.prepareRenewal(account, 'fresh', provider, quote)).rejects.toThrow('quote has changed')
+    await expect(ledger.prepareRenewal(account, 'fresh', provider, updated)).rejects.toThrow('consent')
+    expect(await ledger.pendingRenewal(order.id)).toEqual(order)
+    const replacement = await ledger.prepareRenewal(account, 'fresh', provider, updated, newPrice)
+    expect(replacement).toMatchObject({ id: 'fresh', planVersion: 2, amount: newPrice })
+    expect(await ledger.prepareRenewal(account, 'retry-fresh', provider, updated, newPrice)).toEqual(replacement)
+    expect(await ledger.claimCheckout(order.id, account, provider, amount, 'late')).toBe(false)
+    expect(await ledger.claimCheckout(replacement.id, account, provider, newPrice, 'current')).toBe(true)
+    await expect(ledger.prepareRenewal('claimed', 'blocked', provider, updated, newPrice)).rejects.toThrow('already has')
+    expect(await ledger.fulfillRenewal(claimed.receipt)).toBe('fulfilled')
+    await expect(ledger.prepareRenewal('referenced', 'blocked-ref', provider, updated, newPrice)).rejects.toThrow('already has')
+    expect(await ledger.pendingRenewal(referenced.order.id)).toEqual(referenced.order)
+})
+
+it('allows exactly one winner when checkout races a new plan version', async () => {
+    const account = 'racing'
+    const plan = { id: 'revised', version: 1, allowance: 1, amount, durationDays: 30, rolloverCap: 1 }
+    await ledger.publishPlan(plan)
+    const { order, receipt } = await prepare(account, plan.id)
+    await ledger.publishPlan({ ...plan, version: 2, allowance: 2 })
+    const quote = (await ledger.quoteRenewal(account, 'old'))!
+    const [claimed, replacement] = await Promise.allSettled([
+        ledger.claimCheckout(order.id, account, provider, amount, 'racing-query'),
+        ledger.prepareRenewal(account, 'revised-order', provider, quote),
+    ])
+    if (replacement.status === 'fulfilled') {
+        expect(claimed).toEqual({ status: 'fulfilled', value: false })
+        expect(await ledger.pendingRenewal(order.id)).toBeUndefined()
+        expect(await ledger.pendingRenewal('revised-order')).toEqual(replacement.value)
+    } else {
+        expect(replacement.reason.message).toMatch(/already has/)
+        expect(claimed).toEqual({ status: 'fulfilled', value: true })
+        expect(await ledger.pendingRenewal('revised-order')).toBeUndefined()
+        expect(await ledger.fulfillRenewal(receipt)).toBe('fulfilled')
+    }
+})
+
+it('does not extend the recovery wait when Telegram repeats a checkout query', async () => {
+    const account = 'redelivery'
+    const { order } = await prepare(account)
+    const claim = () => ledger.claimCheckout(order.id, account, provider, amount, 'same-attempt')
+    expect(await claim()).toBe(true)
+    time += 3_599_000
+    expect(await claim()).toBe(true)
+    const verify = jest.fn(async () => true)
+    expect(await ledger.recoverRenewalCheckout(account, 'old', provider, verify)).toBe('pending')
+    time += 1000
+    expect(await ledger.recoverRenewalCheckout(account, 'old', provider, verify)).toBe('ready')
+    expect(verify).toHaveBeenCalledTimes(1)
 })
 
 it('preserves access after partial review and accounts for the remaining refund exactly once', async () => {

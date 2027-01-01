@@ -72,7 +72,10 @@ export class PaymentOrders {
             _id: orderId, 'order.accountId': accountId, 'order.provider': provider,
             'order.amount.currency': amount.currency, 'order.amount.units': amount.units,
             paymentId: { $exists: false }, cancelledAt: { $exists: false }, ...attempt,
-        }, { $set: { checkoutAttempt: attemptId, checkoutStartedAt: this.store.now() } })
+        }, [{ $set: {
+            checkoutAttempt: { $literal: attemptId },
+            checkoutStartedAt: { $ifNull: ['$checkoutStartedAt', this.store.now()] },
+        } }])
         return renewal.matchedCount > 0
     }
 

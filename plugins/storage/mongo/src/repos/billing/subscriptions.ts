@@ -105,12 +105,26 @@ export class Subscriptions {
         return this.store.transaction(accountId, async session => {
             const current = await this.readRenewalQuote(accountId, quote.termId, session)
             if (!current || !isDeepStrictEqual(current, quote)) throw new Error('Renewal quote has changed')
-            const existing = await this.store.renewals.findOne({ 'order.accountId': accountId, priorTermId: quote.termId, revokedAt: { $exists: false }, cancelledAt: { $exists: false } }, { session })
+            const existing = await this.store.renewals.findOne({
+                'order.accountId': accountId, priorTermId: quote.termId,
+                revokedAt: { $exists: false }, cancelledAt: { $exists: false },
+            }, { session })
             if (existing) {
-                if (existing.paymentId || existing.order.provider !== provider || !isDeepStrictEqual(existing.plan, quote.plan)) {
+                if (existing.paymentId || existing.order.provider !== provider) {
                     throw new Error('This term already has a renewal order')
                 }
-                return existing.order
+                if (isDeepStrictEqual(existing.plan, quote.plan)) return existing.order
+
+                // Stars requires a successful pre-checkout claim before payment. Retire
+                // the old link and insert its replacement in the same transaction.
+                if (provider !== 'telegram-stars' || existing._id === orderId) {
+                    throw new Error('This term already has a renewal order')
+                }
+                const retired = await this.store.renewals.updateOne({
+                    _id: existing._id, checkoutAttempt: { $exists: false },
+                    paymentReference: { $exists: false }, paymentId: { $exists: false },
+                }, { $set: { cancelledAt: this.store.now() } }, { session })
+                if (!retired.modifiedCount) throw new Error('This term already has a renewal order')
             }
             await this.store.renewals.insertOne({ _id: orderId, order, priorTermId: quote.termId, plan: quote.plan }, { session })
             return order
