@@ -14,6 +14,10 @@ function installFederationFixtures(hub: CmdHubApp) {
     const transfers = new Set<string>()
     hub.provide(CAP_OperatorTransferProvider, {
         id: 'staging-transfer', currencies: ['RUB'],
+        routes: [{
+            senderCountry: 'RU', recipientCountry: 'RU', currency: 'RUB', method: 'token', opaque: true,
+            accepts: value => value === 'fixture-recipient',
+        }],
         async transfer(input) {
             if (!transfers.has(input.id)) {
                 transfers.add(input.id)
@@ -33,7 +37,10 @@ async function smoke(name: string) {
         billing: suite.billingSmoke,
         commandCatalog: suite.commandCatalog,
         federation: suite.federationSmoke
-            ? { automaticPayouts: true, applicationsOpen: true, managedSessions: { federation_counter: ['state.count'] } }
+            ? {
+                automaticPayouts: true, applicationsOpen: true, managedSessions: { federation_counter: ['state.count'] },
+                payoutPolicy: { provider: 'staging-transfer', senderCountry: 'RU', recipients: { RU: ['token'] } },
+            }
             : undefined,
     }
     const { MongoMemoryReplSet } = await import('mongodb-memory-server')

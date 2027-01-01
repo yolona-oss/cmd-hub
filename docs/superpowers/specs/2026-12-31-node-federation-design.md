@@ -42,16 +42,20 @@ Each snapshot or patch is limited to 64 KiB. A managed call requires a node adve
 
 ## Operator payout settings
 
-In a private Telegram chat, `/my_payout` previews a change for the authenticated operator and `/my_payout_confirm` saves it. Preferences are per currency and default to manual. Automatic mode requires the configured provider’s opaque recipient ID and a positive per-transfer cap in minor units. The preview masks the ID.
+In a private Telegram chat, `/my_payout` previews a change for the authenticated operator and `/my_payout_confirm` saves it. Preferences are per currency and default to manual. Automatic mode requires a supported recipient identifier and a positive per-transfer cap in minor units. The preview masks the ID.
 
 Automatic processing requires `federation.automaticPayouts` and an application-published `CAP_OperatorTransferProvider`. It processes only master-approved statements that meet the payout minimum and fit within the operator’s cap. A balance above the cap remains available for manual payout. Each automatic transfer reserves the included statements under a durable transfer ID before calling the provider. The provider must deduplicate that ID. A pending result or timeout keeps the reservation for reconciliation with the same provider. A confirmed rejection restores the statements and returns that recipient configuration to manual. Disabling automatic mode stops new transfers, while an already reserved transfer stays eligible for reconciliation when its provider is enabled.
 
-Production transfer credentials stay with the host adapter. The staging preset uses a fake provider that reports pending once and paid on retry.
+Production transfer credentials stay with the host adapter. Each hub can select a provider, sender country, settlement currency and recipient methods per country. The default privacy filter admits only opaque identifiers for providers with routes. The [Telegram host](../../../examples/telegram/README.md#operator-payouts) includes a YooKassa adapter for domestic RUB card tokens and wallet numbers. Other countries require a provider declaring the applicable routes. Stripe remains a possible future host adapter.
+
+The YooKassa test gateway verified both recipient methods, rejection, approval and cap checks, currency restrictions, recovery after a simulated lost response and restart, and a real status lookup following simulated pending visibility. A metadata search recovered the same payout ID outside the simulated retry window. MongoDB retains the reservation time, route and pending provider reference.
+
+The staging preset uses a fake provider that reports pending once and paid on retry.
 
 ## Remaining integration
 
 - Configure the allowlists for each hosted service and migrate its deployment off shared user storage after verifying its state paths.
-- Supply and validate a production transfer adapter before enabling automatic payouts in a live hub. The framework integration is verified against a simulated provider.
+- Keep automatic payouts off until the deployment has verified its live gateway, recipient onboarding and applicable provider limits. No live transfer was attempted.
 - CLI issuance currently provides node credentials for out-of-band delivery. Earlier remote runs and renewals without attribution or a payment timestamp have no federation history to replay.
 
 

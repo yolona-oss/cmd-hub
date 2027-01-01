@@ -238,8 +238,12 @@ const federation: StagingSuite = {
         assert.equal((await store.listForOperator(owner.id))[0]?.state, 'paid')
         await invoke('mynode', {}, undefined, owner.id)
         assert.match(output(), /2025-01-01 · 120000 RUB minor units · paid/)
+        const settings = { currency: 'RUB', method: 'automatic', recipient: 'fixture-recipient', cap: '120000' }
+        await invoke('my_payout', { ...settings, route: 'RU-RU-disabled' }, undefined, owner.id)
+        assert.match(output(), /route after the cap: RU-RU-token/)
         const beforeSettings = output().length
-        await invoke('my_payout', { currency: 'RUB', method: 'automatic', recipient: 'fixture-recipient', cap: '120000' }, undefined, owner.id)
+        await invoke('my_payout', { ...settings, route: 'RU-RU-token' }, undefined, owner.id)
+        assert.doesNotMatch(output().slice(beforeSettings), /fixture-recipient/)
         const settingsCode = output().slice(beforeSettings).match(/\/my_payout_confirm ([a-f0-9-]+)/)?.[1]
         assert.ok(settingsCode, output().slice(beforeSettings))
         await invoke('my_payout_confirm', { code: settingsCode }, undefined, candidate.id)
