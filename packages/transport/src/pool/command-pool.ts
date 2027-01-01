@@ -5,6 +5,7 @@ export interface PoolCommand extends BaseCommandIdentity {
      *  (single-arg commands) or a branch (multi-argument commands). */
     args: ArgTree
     aliases: string[]
+    preflightPaths?: readonly string[]
     /** Capability keys this command needs at run time. Carried through from
      *  the node's manifest for operator tooling and Phase C eligibility. */
     requires?: readonly string[]

@@ -116,6 +116,8 @@ describe('node preflight RPC', () => {
         await app.Initialize()
         const executor = app.get(CAP_NodeExecutor)!
         expect(executor.getManifest().publishedCapabilities).toContain(NODE_PREFLIGHT_CAPABILITY)
+        expect(executor.getManifest().commands.map(command => command.preflightFields?.paths))
+            .toEqual([['args/value', 'intercom/pause'], ['value']])
         const create = jest.spyOn(executor, 'createService')
         let authorized = true
         const server = await startNodeGrpcServer({

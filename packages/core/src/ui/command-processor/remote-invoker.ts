@@ -1,5 +1,6 @@
 import type { ManagedInvocationSession, ManagedInvocationSessionFactory } from '../../cmdhub/managed-sessions'
 import { randomUUID } from 'crypto'
+import { NODE_PREFLIGHT_CAPABILITY } from '@cmd-hub/transport'
 import type {
     ICmdNodeClient,
     ManifestAggregator,
@@ -130,6 +131,41 @@ export class RemoteCmdInvoker {
     hasInputFileProvider(command: string, ui: string): boolean {
         return Boolean(this.deps.fileBackend && this.deps.aggregator.getPool().members(command)
             .some(member => (!member.eligibleUIs || member.eligibleUIs.has(ui)) && this.acceptsInputFiles(member)))
+    }
+
+    /** Inspect members without consuming a turn in the execution pool. */
+    async preflight(
+        command: string, ui: string, values: ReadonlyMap<string, string>,
+        documents: readonly string[], signal: AbortSignal,
+    ): Promise<string[] | undefined> {
+        const { aggregator, client, isNodeActive } = this.deps
+        if (!client.preflight || (documents.length && !this.deps.fileBackend)) return
+        const pool = aggregator.getPool()
+        for (const member of pool.members(command)) {
+            if (signal.aborted) return
+            const { nodeId, eligibleUIs } = member
+            if (eligibleUIs && !eligibleUIs.has(ui)) continue
+            if (!aggregator.getManifest(nodeId)?.publishedCapabilities?.includes(NODE_PREFLIGHT_CAPABILITY)) continue
+            if (documents.length && !this.acceptsInputFiles(member, documents)) continue
+            // Never send all answers to a peer that lacks a validator list.
+            if (!member.command.preflightPaths) continue
+            if (isNodeActive && !await isNodeActive(nodeId, command)) continue
+            if (!pool.members(command).includes(member)) continue
+            if (signal.aborted) return
+            const requested = new Set(member.command.preflightPaths)
+            const args = new Map<string, string>()
+            for (const { pathKey, leaf } of walkArgLeaves(member.command.args)) {
+                const value = values.get(pathKey)
+                if (value !== undefined && requested.has(pathKey) && leaf.displayHint !== 'telegram:document') {
+                    args.set(pathKey, value)
+                }
+            }
+            if (!args.size) return []
+            const response = await client.preflight(nodeId, { commandName: command, args: Object.fromEntries(args) }, { signal })
+            if (signal.aborted || !pool.members(command).includes(member)) return
+            return response?.invalidPaths.filter(path => args.has(path))
+        }
+        return undefined
     }
 
     private async readInputFiles(inputs: ReadonlyMap<string, FileHandle>): Promise<CmdHubProto.InvokeInputFiles> {

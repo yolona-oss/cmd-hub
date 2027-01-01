@@ -1,5 +1,6 @@
 import { walkArgLeaves, type ArgLeaf, type ArgTree } from '@cmd-hub/common'
 import type { TelegramFlowAction, TelegramFlowPrompt, TelegramFlowScreen, TelegramGeneratedForm } from './guided-flow'
+import type { TgContext } from './types/context'
 import { readListField } from './list-field'
 
 export function acceptsFlowValue(leaf: ArgLeaf, value: string): boolean {
@@ -9,6 +10,7 @@ export function acceptsFlowValue(leaf: ArgLeaf, value: string): boolean {
     return !leaf.validator || leaf.validator(value) === true
 }
 
+export const GENERATED_REVIEW = 'generated:review'
 const PAGE_SIZE = 8
 type Answers = ReadonlyMap<string, string>
 
@@ -30,6 +32,10 @@ export function generateTelegramForm(
     documentPrompt?: (path: string) => TelegramFlowPrompt['document'],
     listFields?: ReadonlyMap<string, readonly string[]>,
     funding?: () => Promise<{ text: string; covered: boolean } | undefined>,
+    validation?: {
+        slice?: string
+        check(ctx: TgContext, values: Answers, documents: string[], signal: AbortSignal): Promise<string[] | undefined>
+    },
 ): TelegramGeneratedForm {
     const fields = Array.from(walkArgLeaves(tree), ({ path, pathKey, leaf }, index) => {
         const label = path.map(part => part.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ')).join(' › ')
@@ -41,7 +47,7 @@ export function generateTelegramForm(
     const screens = new Map<string, TelegramFlowScreen>()
     const initial = new Map<string, string>()
     const needsCorrection = new Set<string>()
-    const review = 'generated:review'
+    const review = GENERATED_REVIEW
     const title = shorten(description || `/${command}`, 140)
     const back = ru ? 'Назад' : 'Back'
     const settings = ru ? 'Настройки' : 'Settings'
@@ -239,5 +245,23 @@ export function generateTelegramForm(
             return rows
         },
     })
-    return { command, screens, answers: recovered, entry, submission, ready: (answers: Answers) => entry(answers) === review }
+    const preflight: TelegramGeneratedForm['preflight'] = validation && (async (ctx, answers, signal) => {
+        const values = new Map<string, string>()
+        const documents: string[] = []
+        const labels = new Map<string, string>()
+        for (const { pathKey, leaf, label } of fields) {
+            const value = answers.get(pathKey)
+            if (value === undefined) continue
+            const path = validation.slice ? `${validation.slice}/${pathKey}` : pathKey
+            if (leaf.displayHint === 'telegram:document') documents.push(path)
+            else {
+                values.set(path, value)
+                labels.set(path, label)
+            }
+        }
+        if (!values.size) return []
+        const invalid = new Set(await validation.check(ctx, values, documents, signal))
+        return Array.from(labels).filter(([path]) => invalid.has(path)).map(([, label]) => label)
+    })
+    return { command, screens, answers: recovered, entry, submission, preflight, ready: answers => entry(answers) === review }
 }

@@ -67,6 +67,11 @@ message Command {
   // checked these at boot); exposed for operator tooling and a future
   // cross-node compatibilityId consistency check.
   repeated string requires = 7;
+  // Omitted by older nodes. An empty list means no RPC is needed.
+  PreflightFields preflight_fields = 8;
+}
+message PreflightFields {
+  repeated string paths = 1;
 }
 message CommandArgTree {
   oneof node {

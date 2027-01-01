@@ -124,6 +124,12 @@ export interface Command {
    * cross-node compatibilityId consistency check.
    */
   requires: string[];
+  /** Omitted by older nodes. An empty list means no RPC is needed. */
+  preflightFields?: PreflightFields | undefined;
+}
+
+export interface PreflightFields {
+  paths: string[];
 }
 
 export interface CommandArgTree {
@@ -902,7 +908,16 @@ export const NodeManifest: MessageFns<NodeManifest> = {
 };
 
 function createBaseCommand(): Command {
-  return { name: "", compatibilityId: "", version: "", description: "", args: undefined, aliases: [], requires: [] };
+  return {
+    name: "",
+    compatibilityId: "",
+    version: "",
+    description: "",
+    args: undefined,
+    aliases: [],
+    requires: [],
+    preflightFields: undefined,
+  };
 }
 
 export const Command: MessageFns<Command> = {
@@ -927,6 +942,9 @@ export const Command: MessageFns<Command> = {
     }
     for (const v of message.requires) {
       writer.uint32(58).string(v!);
+    }
+    if (message.preflightFields !== undefined) {
+      PreflightFields.encode(message.preflightFields, writer.uint32(66).fork()).join();
     }
     return writer;
   },
@@ -1000,6 +1018,14 @@ export const Command: MessageFns<Command> = {
             message.requires.push(reader.string());
             continue;
           }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.preflightFields = PreflightFields.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1025,6 +1051,11 @@ export const Command: MessageFns<Command> = {
       args: isSet(object.args) ? CommandArgTree.fromJSON(object.args) : undefined,
       aliases: globalThis.Array.isArray(object?.aliases) ? object.aliases.map((e: any) => globalThis.String(e)) : [],
       requires: globalThis.Array.isArray(object?.requires) ? object.requires.map((e: any) => globalThis.String(e)) : [],
+      preflightFields: isSet(object.preflightFields)
+        ? PreflightFields.fromJSON(object.preflightFields)
+        : isSet(object.preflight_fields)
+        ? PreflightFields.fromJSON(object.preflight_fields)
+        : undefined,
     };
   },
 
@@ -1051,6 +1082,9 @@ export const Command: MessageFns<Command> = {
     if (message.requires?.length) {
       obj.requires = message.requires;
     }
+    if (message.preflightFields !== undefined) {
+      obj.preflightFields = PreflightFields.toJSON(message.preflightFields);
+    }
     return obj;
   },
 
@@ -1068,6 +1102,76 @@ export const Command: MessageFns<Command> = {
       : undefined;
     message.aliases = object.aliases?.map((e) => e) || [];
     message.requires = object.requires?.map((e) => e) || [];
+    message.preflightFields = (object.preflightFields !== undefined && object.preflightFields !== null)
+      ? PreflightFields.fromPartial(object.preflightFields)
+      : undefined;
+    return message;
+  },
+};
+
+function createBasePreflightFields(): PreflightFields {
+  return { paths: [] };
+}
+
+export const PreflightFields: MessageFns<PreflightFields> = {
+  encode(message: PreflightFields, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.paths) {
+      writer.uint32(10).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PreflightFields {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePreflightFields();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.paths.push(reader.string());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): PreflightFields {
+    return { paths: globalThis.Array.isArray(object?.paths) ? object.paths.map((e: any) => globalThis.String(e)) : [] };
+  },
+
+  toJSON(message: PreflightFields): unknown {
+    const obj: any = {};
+    if (message.paths?.length) {
+      obj.paths = message.paths;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PreflightFields>, I>>(base?: I): PreflightFields {
+    return PreflightFields.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PreflightFields>, I>>(object: I): PreflightFields {
+    const message = createBasePreflightFields();
+    message.paths = object.paths?.map((e) => e) || [];
     return message;
   },
 };

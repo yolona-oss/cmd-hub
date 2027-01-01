@@ -26,12 +26,14 @@ Plain slash commands still use the existing typed command route. The guided flow
 
 ## Remaining scope
 
-- Optional costs, plans, balance prompts, and top-up continuation need the Billing and Credits capability. Node dry-run preflight needs a transport capability. Admin and My node actions belong to Administration and Operator Tools.
+- Optional costs, plans, balance prompts, and top-up continuation need the Billing and Credits capability. Admin and My node actions belong to Administration and Operator Tools.
 - Active controls and result button tokens are process-local. Persisted runs and presets can be reopened from Home after a restart. Background progress updates edit the existing panel. Opening a job from Active Jobs brings its panel to the end of the chat.
 
 ## Verification
 
 Live staging feedback covered document execution, batch editing and results, active job controls, generated field prompts, and opening saved presets. The [staging checklist](../examples/telegram/README.md#staging-checks) documents the Telegram scenarios.
+
+Local tests cover [advisory field checks](telegram-flows.md#advisory-field-checks-on-review) in English and Russian, stale replies, mixed batch responses and changed access, pricing, balance and providers. Live client verification of these checks remains open.
 
 The standalone smoke test verified node registration and remote execution over gRPC with a document read from GridFS. This test runs without Telegram.
 

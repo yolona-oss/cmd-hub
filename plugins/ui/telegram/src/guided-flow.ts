@@ -7,6 +7,7 @@ import {
 import { randomBytes } from 'node:crypto'
 import { log, type GuidedDraft } from '@cmd-hub/common'
 import { chunkForTelegram } from './chunk'
+import { GENERATED_REVIEW } from './generated-form'
 import { readListField } from './list-field'
 import { escapeHtml } from './ui-message-renderers'
 import type { TgContext } from './types/context'
@@ -79,6 +80,7 @@ interface Session extends PickerState {
     savedDraft?: GuidedDraft
     pendingForm?: FormRequest
     links?: { matches: readonly TelegramLinkMatch[]; page: number; selected: Set<string> }
+    validation?: AbortController
     batch?: GuidedBatch
 }
 
@@ -99,6 +101,8 @@ export interface TelegramGeneratedForm {
     screens: ReadonlyMap<string, TelegramFlowScreen>
     answers: Map<string, string>
     entry: (answers: Answers) => string
+    /** Return display labels for rejected fields in the current Review. */
+    preflight?: (ctx: TgContext, answers: Answers, signal: AbortSignal) => Promise<string[]>
     restorablePaths?: ReadonlySet<string>
     submission?: Extract<TelegramFlowAction, { kind: 'run' }>
     ready?: (answers: Answers) => boolean
@@ -134,6 +138,29 @@ function resolve<T>(entry: ScreenContent<T>, session: Session, ctx: TgContext): 
     return typeof entry === 'function'
         ? (entry as (answers: Answers, context: TgContext) => T | Promise<T>)(new Map(session.answers), ctx)
         : entry
+}
+
+async function reviewFeedback(
+    ctx: TgContext, forms: (TelegramGeneratedForm | undefined)[], batch: boolean, signal: AbortSignal,
+): Promise<string | undefined> {
+    const warnings = await Promise.all(forms.map(async form => {
+        if (!form?.preflight) return
+        try {
+            const labels = await form.preflight(ctx, new Map(form.answers), signal)
+            if (!labels.length) return
+            return (batch ? `/${form.command} · ` : '') + labels.join(', ')
+        } catch {
+            // One failed check should not suppress feedback for other tools.
+            return undefined
+        }
+    }))
+    const fields = warnings.filter(Boolean).join('\n')
+    if (!fields) return
+    const ru = ctx.manager.locale === 'ru'
+    const hint = batch
+        ? (ru ? 'Откройте команды и исправьте поля' : 'Open each listed tool and correct these fields')
+        : (ru ? 'Исправьте поля в настройках' : 'Correct these fields in Settings')
+    return hint + '\n' + fields
 }
 
 export class TelegramGuidedFlow {
@@ -255,6 +282,7 @@ export class TelegramGuidedFlow {
     }
 
     private async render(ctx: TgContext, session: Session, options: { error?: string; omitRun?: boolean; fresh?: boolean } = {}): Promise<void> {
+        session.validation?.abort()
         const batch = session.batch
         if (session.screen === BATCH_REVIEW && batch && !batch.executing) {
             batch.quote = await this.billing?.quote(ctx, batch.entries.map(({ match }) => match.command))
@@ -327,6 +355,29 @@ export class TelegramGuidedFlow {
         session.actions = actions
         session.expires = Date.now() + IDLE_TIMEOUT_MS
         await syncPicker(ctx, session, screen.prompt)
+        if (options.omitRun || batch?.executing) return
+        const forms = session.screen === BATCH_REVIEW ? batch?.entries.map(entry => entry.form)
+            : session.screen === GENERATED_REVIEW ? [batch?.editing ?? session.form] : undefined
+        if (!forms?.some(form => form?.preflight)) return
+
+        // Preserve the original buttons while validation runs. A late edit must
+        // also pass the revision check when it reaches the Telegram edit queue.
+        const controller = session.validation = new AbortController()
+        const messageId = session.messageId
+        const isBatch = session.screen === BATCH_REVIEW
+        const check = async () => {
+            const feedback = await reviewFeedback(ctx, forms, isBatch, controller.signal)
+            if (!feedback || controller.signal.aborted) return
+            const work = async () => {
+                if (controller.signal.aborted || this.session(ctx) !== session || session.actions !== actions
+                    || !actions.size || session.messageId !== messageId) return
+                await ctx.telegram.editMessageText(ctx.chat!.id, messageId, undefined,
+                    chunkForTelegram(message + '\n\n' + feedback)[0], extra)
+            }
+            if (this.edit) await this.edit(ctx, work)
+            else await work()
+        }
+        void check().catch(() => log.warn('Telegram could not update review feedback'))
     }
 
     private async navigate(ctx: TgContext, session: Session, to: string, error?: string): Promise<void> {
@@ -502,6 +553,7 @@ export class TelegramGuidedFlow {
     private async newSession(ctx: TgContext, previous?: Session): Promise<Session> {
         const now = Date.now()
         const stored = this.sessions.get(ctx.chat!.id)
+        stored?.validation?.abort()
         const messageId = stored?.owner === ctx.manager.id ? stored.messageId : undefined
         for (const [chat, session] of this.sessions) {
             if (session.expires <= now && !this.busy.has(chat)) this.sessions.delete(chat)
@@ -705,6 +757,7 @@ export class TelegramGuidedFlow {
         let batch: BatchSubmission[] | undefined
         await this.withChat(ctx, async () => {
             await ctx.answerCbQuery().catch(() => undefined)
+            session.validation?.abort()
             session.actions.clear()
             switch (action.kind) {
                 case 'answer': await this.accept(ctx, session, action.value); break
