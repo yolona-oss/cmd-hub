@@ -17,6 +17,19 @@ describe('Telegram guided storage', () => {
         await mongo?.stop()
     })
 
+    it('reopens the correct draft after disconnecting and creating a fresh repository', async () => {
+        const draft = { command: 'greet', answers: [['style', 'Formal'] as [string, string]], expiresAt: Date.now() + 60_000 }
+        await new MongoGuidedDraftRepo().save('release', 'tester', draft)
+        await mongoose.disconnect()
+        await mongoose.connect(mongo!.getUri('guided-tests'))
+        const restored = new MongoGuidedDraftRepo()
+        expect(await restored.load('release', 'tester')).toEqual(draft)
+        expect(await restored.load('release', 'other')).toBeNull()
+        expect(await restored.load('another', 'tester')).toBeNull()
+        await restored.clear('release', 'tester')
+        expect(await restored.load('release', 'tester')).toBeNull()
+    })
+
     it('replaces an account draft, scopes it to the bot, and ignores expired values', async () => {
         const drafts = new MongoGuidedDraftRepo()
         await drafts.save('bot', 'alice', { command: 'report', answers: [['title', 'Report']], expiresAt: Date.now() + 60_000 })

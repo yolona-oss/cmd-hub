@@ -1,11 +1,14 @@
+import { Metadata, status } from '@grpc/grpc-js'
 import { EventEmitter } from 'events'
 import {
     CmdNodeServiceClient,
     type InvokeClient,
     type InvokeServer,
     type InvokeStart,
+    type PreflightRequest,
+    type PreflightResponse,
 } from '../grpc/generated/cmd_node'
-import type { ICmdNodeClient, InvocationHandle } from './cmd-node-client'
+import type { ICmdNodeClient, InvocationHandle, PreflightOptions } from './cmd-node-client'
 
 export interface NodeChannelResolver {
     /** Returns a gRPC channel/client for a given nodeId, or null if the node is not reachable. */
@@ -19,6 +22,29 @@ export interface NodeChannelResolver {
  */
 export class GrpcCmdNodeClient implements ICmdNodeClient {
     constructor(private readonly resolver: NodeChannelResolver) {}
+
+    async preflight(
+        nodeId: string,
+        request: PreflightRequest,
+        { timeoutMs = 1000, signal }: PreflightOptions = {},
+    ): Promise<PreflightResponse | undefined> {
+        signal?.throwIfAborted()
+        const stub = this.resolver.getChannelFor(nodeId)
+        if (!stub) throw new Error(`no gRPC channel available for node ${nodeId}`)
+        if (!stub.preflight) return undefined
+        if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError('Invalid preflight timeout')
+        return new Promise((resolve, reject) => {
+            const deadline = Date.now() + timeoutMs
+            const call = stub.preflight(request, new Metadata(), { deadline }, (err, response) => {
+                signal?.removeEventListener('abort', cancel)
+                if (err?.code === status.UNIMPLEMENTED) resolve(undefined)
+                else if (err) reject(err)
+                else resolve(response)
+            })
+            const cancel = () => call.cancel()
+            signal?.addEventListener('abort', cancel, { once: true })
+        })
+    }
 
     async invoke(nodeId: string, start: InvokeStart): Promise<InvocationHandle> {
         const stub = this.resolver.getChannelFor(nodeId)

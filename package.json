@@ -8,11 +8,13 @@
         "clean": "bash scripts/clean.sh",
         "clean:all": "bash scripts/clean.sh --all",
         "test": "bash scripts/test.sh && bash scripts/check-deps.sh",
+        "test:coverage": "bash scripts/test.sh --coverage && bash scripts/check-deps.sh",
         "test:parallel": "bash scripts/test.sh --parallel",
         "status": "bash scripts/status.sh",
         "doctor": "bash scripts/doctor.sh",
         "focus": "bash scripts/focus.sh",
         "reset": "bash scripts/reset.sh",
+        "check:sdk": "node scripts/check-sdk.mjs",
         "check:deps": "bash scripts/check-deps.sh"
     },
     "devDependencies": {

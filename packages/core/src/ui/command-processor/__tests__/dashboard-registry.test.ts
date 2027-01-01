@@ -62,4 +62,19 @@ describe('CmdDispatcher dashboard registry', () => {
         d.setDashboard('user1', 'svc', fakeDashboard())
         expect(d.listUserDashboards('u')).toEqual([])
     })
+
+    test('wipe preserves a replacement registered during destruction and other principals', async () => {
+        const d = new CmdDispatcher()
+        const replacement = fakeDashboard()
+        const other = fakeDashboard()
+        const previous = Object.assign(fakeDashboard(), {
+            destroy: jest.fn(async () => d.setDashboard('u', 'svc', replacement)),
+        })
+        d.setDashboard('u', 'svc', previous)
+        d.setDashboard('u:other', 'svc', other)
+        await d.destroyAllDashboards('u')
+        expect(previous.destroy).toHaveBeenCalledTimes(1)
+        expect(d.getDashboard('u', 'svc')).toBe(replacement)
+        expect(d.getDashboard('u:other', 'svc')).toBe(other)
+    })
 })

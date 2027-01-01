@@ -39,7 +39,7 @@ export interface RenewalQuote {
     requiresConsent: boolean
 }
 
-export type CreditReversal = { status: 'reversed'; credits: number } | { status: 'review' | 'missing' }
+export type CreditReversal = { status: 'reversed'; credits: number; renewal?: 'revoked' | 'retained' } | { status: 'review' | 'missing' }
 
 export interface RunPrice {
     command: string
@@ -87,10 +87,18 @@ export interface BillingLedger {
     planStatus(planId: string): Promise<'active' | 'archived' | undefined>
     setPlanArchived(planId: string, archived: boolean): Promise<boolean>
     latestSubscription(accountId: string): Promise<SubscriptionTerm | undefined>
-    pendingRenewal(orderId: string): Promise<SubscriptionPayment | undefined>
+    pendingRenewal(orderId: string, includeClaimedRetries?: boolean): Promise<SubscriptionPayment | undefined>
     quoteRenewal(accountId: string, termId: string): Promise<RenewalQuote | undefined>
+    /** Reopen an abandoned checkout only after the provider has been checked outside the transaction. */
+    recoverRenewalCheckout?(
+        accountId: string, termId: string, provider: string, verifyUnpaid: (orderId: string) => Promise<boolean>,
+    ): Promise<'ready' | 'pending' | 'paid'>
     prepareRenewal(accountId: string, orderId: string, provider: string, quote: RenewalQuote, consent?: PaymentAmount): Promise<SubscriptionPayment>
-    fulfillRenewal(payment: ConfirmedPayment): Promise<'fulfilled' | 'duplicate' | 'mismatch'>
+    fulfillRenewal(payment: ConfirmedPayment): Promise<'fulfilled' | 'duplicate' | 'mismatch' | 'excess' | 'refunded'>
+    /** A provider-confirmed full refund may arrive before its payment or without the invoice payload. */
+    reportStarsRefund?(accountId: string, paymentId: string, units: number, orderId?: string): Promise<void>
+    claimExcessRefund?(accountId: string, payment: ConfirmedPayment): Promise<boolean>
+    pendingExcessPayments?(accountId?: string): Promise<ConfirmedPayment[]>
     statistics(): Promise<BillingStatistics>
     activeSubscribers(): Promise<string[]>
     recordCompletion(accountId: string, runId: string, command: string): Promise<void>
@@ -105,9 +113,9 @@ export interface BillingLedger {
     claimCheckout(orderId: string, accountId: string, provider: string, amount: PaymentAmount, attemptId: string): Promise<boolean>
     pendingPurchase(orderId: string): Promise<CreditPurchase | undefined>
     createPurchase(purchase: CreditPurchase): Promise<CreditPurchase>
-    fulfillPurchase(confirmation: ConfirmedPayment): Promise<'fulfilled' | 'duplicate' | 'mismatch'>
+    fulfillPurchase(confirmation: ConfirmedPayment): Promise<'fulfilled' | 'duplicate' | 'mismatch' | 'refunded'>
     reverseGrant(accountId: string, grantId: string, approveUsed?: boolean): Promise<CreditReversal>
-    pendingRefunds(orderId?: string): Promise<Array<{ orderId: string; provider: string; amount: PaymentAmount; kind: 'refund' | 'chargeback'; partial?: boolean }>>
+    pendingRefunds(orderId?: string): Promise<Array<{ orderId: string; provider: string; amount: PaymentAmount; kind: 'refund' | 'chargeback'; partial?: boolean; renewal?: boolean }>>
     reportChargeback(orderId: string, providerReference: string): Promise<CreditReversal>
     reportPaymentRefund(refund: ConfirmedRefund): Promise<CreditReversal>
     reportRefund(confirmation: ConfirmedPayment, kind?: 'refund' | 'chargeback'): Promise<CreditReversal>

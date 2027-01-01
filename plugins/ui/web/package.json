@@ -1,8 +1,19 @@
 {
     "name": "@cmd-hub/ui-web",
-    "version": "0.0.1",
+    "version": "2.0.0-rc.1",
     "main": "./build/src/index.js",
     "types": "./build/src/index.d.ts",
+    "files": [
+        "build/src/**/*.js",
+        "build/src/**/*.d.ts",
+        "!build/src/**/__tests__/**",
+        "!build/src/**/__mocks__/**",
+        "!build/src/**/__fixtures__/**",
+        "build/src/public/index.html"
+    ],
+    "publishConfig": {
+        "tag": "next"
+    },
     "scripts": {
         "build": "tsc --build --pretty && mkdir -p build/src/public && cp -r src/public/. build/src/public/",
         "clean": "rm -rf build",

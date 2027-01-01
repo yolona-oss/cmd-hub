@@ -43,6 +43,14 @@ const commandCatalog = {
 
 Telegram uses sections as filters and searches command names, descriptions, labels, and the account's aliases. Web autocomplete uses the same role-filtered command menu and shows its labels and sections. Developers of other adapters can call `dispatcher.commandMenuFor()`; the CLI command and completion workflow continues through its existing entry points.
 
+## Advisory field checks on Review
+
+Generated forms show Review immediately. If a compatible node rejects a supplied value, Review lists the field under a correction prompt. Open Settings to edit it. In a batch, open the named tool and edit its fields. Run stays available when funding and access permit. A timeout or an older node leaves Review unchanged.
+
+Declare a synchronous, side-effect-free `@CmdArg` validator on the node. For example, `@CmdArg({ validator: raw => URL.canParse(raw) })` checks URL syntax. The hub checks access and selects a live provider before sending only the declared validator inputs. Document references and contents stay out of Review requests. The node returns field paths, so write clear field descriptions for users who need to correct a value.
+
+Review does not reserve credits or select the execution provider. Submission uses current access, pricing, balance and provider availability. To disable checks, [withdraw the node capability](node-deployment.md#rolling-out-advisory-validation) or roll back the Telegram integration independently.
+
 ## Drafts, history, and presets
 
 Mongo storage publishes draft and activity repositories. The bot stores one unfinished generated form per account and bot for 24 hours after the 30-minute idle period. Opening a form after a restart loads the current command contract and checks eligibility again. The in-memory flow also works with a storage driver that supplies neither repository.
@@ -193,3 +201,11 @@ Use a staging bot, a test account, and a node that advertises input document sup
 With `storage.billingLedger` enabled, `/credits` shows available credits. Configure Stars packages under `telegram.starsPackages`, with a package key and positive integer `stars` and `credits` values. Use `/credits CODE` for a purchase discount, `/redeem CODE` for an expiring-credit grant, and `/renew` to review a prepaid subscription renewal. Guided batch review defaults to full funding. Set `telegram.billingBatchMode` to `partial` to run the funded items and keep the remaining items for another confirmation.
 
 Masters can use `/admin_accounts` and `/admin_availability` for read-only inspection. Use `/admin_prepare` for account and node changes. Billing controls include `/admin_price`, `/admin_plan`, `/admin_promo`, `/admin_campaign`, `/admin_refunds`, and `/admin_billing_stats`. A prepared mutation shows a code for `/admin_confirm`. Codes expire after five minutes and are tied to the actor and interface. The trusted local CLI uses the same operations.
+
+### Checking availability
+
+In a private Telegram chat, a master can send `/admin_availability` for the first page. Send the full command shown beside Next or Previous, such as `/admin_availability 2`. Each reply contains up to 15 rows. Missing or out-of-range page numbers open page one. Each request reads current permissions and provider state, so entries can move when nodes connect or disconnect.
+
+Node rows show registration state and connectivity separately. Command rows identify eligible providers and explain exclusions such as a disabled node, a command restriction, a rejected catalog entry or missing interface capabilities. A command with no eligible provider has its own row. Eligibility describes routing for this interface. A particular run can also require file or session support.
+
+Only endpoints in `access.observedHubs` on the requested page receive a HEAD request. The report shows the configured position and URL origin. A response, including a redirect or an HTTP error, proves reachability only. The hub does not follow redirects. A failed request or three-second timeout appears as unreachable.

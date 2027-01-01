@@ -7,7 +7,19 @@
 - A pasted link opens one form or presents a picker. A batch review lets users fill missing inputs for each tool before agreeing to sequential submission. Generated list fields can opt into a multi-select prompt with a JSON array wire value.
 - MongoDB-backed drafts, per-account history and presets, Again and Resend actions, active job panels, profile language selection, and configurable native reply keyboards are implemented. The history and draft value policy uses an explicit argument allowlist.
 - Telegram and Web consume the same role-filtered command menu. Configurable labels and sections come from the hub catalog. Generated Telegram forms stage documents in GridFS. The hub resolves scoped references and sends documents to compatible node executors on Invoke.
-- Billing quotes, balances, and top-up continuation depend on Billing and Credits. Federation menus and their actions depend on Administration and Operator Tools. Preflight node dry runs and live Telegram client verification remain open. The [implementation report](../../telegram-workflows-report.md) records the release scope and verification.
+- Billing quotes, balances, and top-up continuation depend on Billing and Credits. Federation menus and their actions depend on Administration and Operator Tools. Telegram Review supports advisory node preflight. Live client verification remains open. The [implementation report](../../telegram-workflows-report.md) records the release scope and verification.
+
+## Node preflight progress (2027-01-01)
+
+The optional [node RPC](../../../packages/transport/src/grpc/protos/cmd_node.proto) accepts a command name and flat string arguments. It checks supplied leaves with the same validators as Invoke. An empty `invalidPaths` list means those checks passed. Missing values and document contents remain outside this check. Rejected fields use bare one-shot paths or service paths under `args/` and `intercom/`. The response omits raw values and validator messages.
+
+Local gRPC tests verified both command types, authorization, sanitized errors, unsupported peers, timeouts and cancellation. The [node test](../../../packages/node/src/runtime/__tests__/validate-args.test.ts) also verifies that the executor never creates a service or runs a command. Follow the [node rollout guide](../../node-deployment.md#rolling-out-advisory-validation) before enabling callers.
+
+## Telegram Review progress (2027-01-01)
+
+Generated single and batch reviews check access per command, then inspect live providers without advancing round-robin selection. Nodes advertise validator paths in `Command.preflight_fields`. Peers without that metadata are skipped even when they advertise the RPC. The hub intersects those paths with the supplied form fields and the provider schema, excluding documents. Validation remains advisory and uses the original Review actions.
+
+The dispatcher tests cover denied accounts and roles, disabled and incompatible peers, filtered inputs and changed pricing, balance and provider at submission. Guided-flow tests cover English and Russian corrections, stale replies after editing or closing, and a mixed batch with timeout and legacy fallback. The [flow guide](../../telegram-flows.md#advisory-field-checks-on-review) describes rollout and rollback. A live Telegram walkthrough remains open.
 
 ## Interaction study
 
@@ -165,3 +177,9 @@ Bind callback IDs to the account, chat, screen message, action, and revision, wi
 | History defaults | Keep 30 days of run summaries and a rolling ranking window. Let apps configure retention and eligible values. |
 | Batch execution | Run selected commands sequentially by default. Allow later concurrency through hub execution limits. |
 | Rollout | Land the free path first with a fake billing capability in tests. Follow with rich input, express flow, and history. Integrate billing when its runtime capability is available. |
+
+## Implementation update, 2027-01-01
+
+The Telegram adapter delegates default screens, form preparation, guided command execution and file delivery to separate modules. Draft restoration and history recording share the field allowlist and exclude temporary documents. The flow still owns chat serialization, navigation and stale callback rejection. Batch review resolves a quote before building text and buttons, then checks it again at confirmation. Result actions and native pickers have their own modules.
+
+The dashboard registry tracks services and concurrent runs by principal. Cleanup preserves a replacement registered while the previous panel is being destroyed. Regression tests also cover owner checks and current command access on file retries.

@@ -1,11 +1,10 @@
+import { TelegramFileDelivery } from './file-delivery'
+import { defaultScreens } from './default-screens'
 import { BaseUI } from '@cmd-hub/core'
 import { MessageType } from '@cmd-hub/core'
 import {
     CommandPublisher,
-    CBDescriptorCompiler,
     HistoryRecorder,
-    loadSavedSources,
-    isOneShot,
     TELEGRAM_COMMAND_CONSTRAINTS,
 } from '@cmd-hub/core'
 
@@ -48,8 +47,6 @@ import {
     accountPrincipalKey,
     managerIdFromPrincipal,
     telegramExternalId,
-    CmdArgumentProxy,
-    walkArgLeaves,
     type MessageHistoryInput,
     type AppLike,
 } from '@cmd-hub/common'
@@ -57,16 +54,15 @@ import { registerTelegramRenderers } from './ui-message-renderers'
 import { chunkForTelegram } from './chunk'
 import {
     FLOW_CALLBACK_PREFIX, TelegramGuidedFlow,
-    type TelegramFlowAction, type TelegramFlowConfig, type TelegramFlowCorrection, type TelegramFlowRunResult,
-    type TelegramLinkMatch,
+    type TelegramFlowConfig,
 } from './guided-flow'
-import { acceptsFlowValue, generateTelegramForm } from './generated-form'
+import { FormProvider } from './form-provider'
+import { FlowCommandRunner } from './flow-command-runner'
 import { syncTelegramWelcomeBanner, TelegramWelcomeBannerSchema } from './welcome-banner'
 import { activityOwner, activityScreens } from './activity-screens'
 import { TelegramEditQueue, telegramFailure } from './edit-queue'
-import { TelegramInputFiles, type InputFileUse } from './input-files'
+import { TelegramInputFiles } from './input-files'
 import { setupTelegramBilling, startStarsReconciliation } from './telegram-billing'
-import { readListField } from './list-field'
 
 import crypto from 'crypto'
 import type { Agent } from 'http'
@@ -86,13 +82,6 @@ function fromTgContext(ctx: TgContext): MessageHistoryInput {
         text: ctx.text ?? "",
         messageId: ctx.message!.message_id,
     }
-}
-
-function flowContract(tree: Parameters<typeof walkArgLeaves>[0], slice?: string): string {
-    const shape = Array.from(walkArgLeaves(tree), ({ pathKey, leaf }) =>
-        [pathKey, leaf.type, leaf.required, leaf.default, leaf.choices, leaf.persistent],
-    )
-    return crypto.createHash('sha256').update(JSON.stringify([slice, shape])).digest('hex')
 }
 
 import { CmdDispatcher, IHandleResult } from '@cmd-hub/core'
@@ -130,10 +119,16 @@ export class TelegramUI extends BaseUI<TgContext> {
     private readonly edits = new TelegramEditQueue()
     private readonly unreachable = new Set<string>()
     private readonly chatCommandLists = new Map<number, string>()
-    private readonly fileRetries = new Map<string, {
-        userId: string; messageId: number; handle: FileHandle; delivery: FileDeliveryContext; expires: number; busy: boolean
-    }>()
-    private readonly descriptorCompiler = new CBDescriptorCompiler()
+    private readonly files = new TelegramFileDelivery({
+        telegram: () => this.bot.telegram,
+        deliver: (chat, work) => this.deliver(chat, work),
+        unreachable: this.unreachable,
+        observe: (chat, message) => this.guidedFlow?.observeMessage(chat, message),
+        canRead: async (command, ctx) => !await this.dispatcher.checkAccess(command, ctx, this.ContextType(), false),
+        dispatch: (ctx, work) => this.dispatchAsync('file delivery', ctx, work),
+    })
+    private forms!: FormProvider
+    private flowRunner!: FlowCommandRunner
 
     useFlow(config: TelegramFlowConfig): this {
         if (this.isInitialized()) throw new Error('Configure Telegram flows before starting the UI')
@@ -143,7 +138,7 @@ export class TelegramUI extends BaseUI<TgContext> {
 
     private createFlow(config: TelegramFlowConfig): TelegramGuidedFlow {
         return new TelegramGuidedFlow(config, async (ctx, action, answers, batch) => {
-            if (action.kind === 'run') return this.runFlowCommand(ctx, action, answers, batch)
+            if (action.kind === 'run') return this.flowRunner.run(ctx, action, answers, batch)
             const denied = await this.dispatcher.checkAccess(action.command, ctx, this.ContextType())
             if (denied) return this.replyByCommandResult(ctx, denied)
             if (this.dispatcher.CommandBuilder.isUserOnBuild(TelegramUI.UserIdFromCtx(ctx))) {
@@ -154,18 +149,18 @@ export class TelegramUI extends BaseUI<TgContext> {
             }
             await this.handleInput(action.command, `/${action.command}`, ctx)
         }, async (ctx, command, input, activityId) => {
-            if (!activityId) return this.openGeneratedForm(ctx, command, input)
+            if (!activityId) return this.forms.open(ctx, command, input)
             const activity = await this.activityRepo?.find(...activityOwner(ctx), activityId)
             if (activity?.command === command) {
-                return this.openGeneratedForm(ctx, command, input, new Map(activity.answers))
+                return this.forms.open(ctx, command, input, new Map(activity.answers))
             }
             await ctx.reply(ctx.manager.locale === 'ru' ? 'Эта запись недоступна.' : 'This entry is unavailable.')
             return undefined
-        }, (ctx, value) => this.matchPastedLink(ctx, value), {
+        }, (ctx, value) => this.forms.matchPastedLink(ctx, value), {
             load: async ctx => this.draftRepo?.load(`telegram:${ctx.botInfo.id}`, ctx.manager.accountId!) ?? null,
             save: async (ctx, draft) => { await this.draftRepo?.save(`telegram:${ctx.botInfo.id}`, ctx.manager.accountId!, draft) },
             clear: async ctx => { await this.draftRepo?.clear(`telegram:${ctx.botInfo.id}`, ctx.manager.accountId!) },
-            restore: (ctx, draft) => this.openGeneratedForm(ctx, draft.command, undefined, new Map(draft.answers)),
+            restore: (ctx, draft) => this.forms.open(ctx, draft.command, undefined, new Map(draft.answers)),
         }, (ctx, work) => this.editChat(ctx.chat!.id, work), async (ctx, payload) => {
             if (payload.startsWith('run_')) return { command: payload.slice(4) }
             const record = await this.activityRepo?.find(...activityOwner(ctx), payload.slice(7))
@@ -178,465 +173,9 @@ export class TelegramUI extends BaseUI<TgContext> {
         })
     }
 
-    private async matchPastedLink(ctx: TgContext, text: string): Promise<TelegramLinkMatch[]> {
-        const rules = this.dispatcher.matchLinkInputs(text)
-        if (!rules.length) return []
-        const userId = TelegramUI.UserIdFromCtx(ctx)
-        if (this.dispatcher.CommandBuilder.isUserOnBuild(userId)) return []
-        const available = new Set((await this.dispatcher.commandsFor(ctx, this.ContextType()))
-            .map(command => command.command))
-        const matches = new Map<string, TelegramLinkMatch>()
-        for (const { command, arg, value } of rules) {
-            if (!available.has(command) || matches.has(command)) continue
-            if (await this.dispatcher.checkAccess(command, ctx, this.ContextType())) continue
-            if (!this.dispatcher.getCommandTree(command)) continue
-            const { tree, slice } = await this.descriptorCompiler.compile(command, userId, this.dispatcher, ctx)
-            if (slice === 'intercom' || this.listFields(command, tree).has(arg) || !this.acceptsLinkValue(tree, { arg, value })) continue
-            matches.set(command, { command, label: `/${command}`, input: { arg, value } })
-        }
-        return Array.from(matches.values())
-    }
-
-    private acceptsLinkValue(tree: Parameters<typeof walkArgLeaves>[0], input: TelegramLinkMatch['input']): boolean {
-        for (const { pathKey, leaf } of walkArgLeaves(tree)) {
-            if (pathKey === input.arg) {
-                return leaf.type === 'string' && leaf.displayHint !== 'telegram:document' && acceptsFlowValue(leaf, input.value)
-            }
-        }
-        return false
-    }
-
-    private async openGeneratedForm(
-        ctx: TgContext, command: string, input?: TelegramLinkMatch['input'], restored?: ReadonlyMap<string, string>,
-    ) {
-        const denied = await this.dispatcher.checkAccess(command, ctx, this.ContextType())
-        if (denied) {
-            await this.replyByCommandResult(ctx, denied)
-            return undefined
-        }
-        const userId = TelegramUI.UserIdFromCtx(ctx)
-        const { tree, slice } = await this.descriptorCompiler.compile(command, userId, this.dispatcher, ctx)
-        const executor = this.dispatcher.tryGetInvokable(command)
-        const canUpload = this.inputFiles && slice !== 'intercom' && (
-            (executor && isOneShot(executor.invokable)) || this.dispatcher.hasInputFileProvider(command, this.ContextType())
-        )
-        if (!canUpload && Array.from(walkArgLeaves(tree)).some(({ leaf }) => leaf.required && leaf.displayHint === 'telegram:document')) {
-            await ctx.reply(ctx.manager.locale === 'ru'
-                ? 'Загрузка документов для этой команды недоступна.'
-                : 'Document uploads are unavailable for this command.')
-            return undefined
-        }
-        if (input && (slice === 'intercom' || this.listFields(command, tree).has(input.arg) || !this.acceptsLinkValue(tree, input)
-            || !this.dispatcher.matchLinkInputs(input.value).some(rule => rule.command === command && rule.arg === input.arg))) {
-            await ctx.reply(ctx.manager.locale === 'ru'
-                ? 'Эта команда больше не принимает ссылку.'
-                : 'This tool no longer accepts the link.')
-            return undefined
-        }
-        const saved = await this.readFlowSavedValues(ctx, command, tree, slice)
-        const description = this.dispatcher.tryGetDeclaredCommand(command)?.description
-            ?? this.dispatcher.tryGetInvokable(command)?.description
-            ?? this.dispatcher.tryGetRemoteCommand(command)?.description
-            ?? ''
-        const policy = this.restorablePaths(command)
-        const restorablePaths = new Set(Array.from(walkArgLeaves(tree))
-            .filter(({ pathKey, leaf }) => leaf.displayHint !== 'telegram:document' && policy.has(pathKey))
-            .map(({ pathKey }) => pathKey))
-        const recent = this.activityRepo ? (await this.activityRepo.list(...activityOwner(ctx), 'run', 20)
-            .catch(() => []))
-            .filter(record => record.command === command && record.outcome === 'success') : []
-        if (restorablePaths.size && !restored) {
-            for (const { pathKey, leaf } of walkArgLeaves(tree)) {
-                if (!restorablePaths.has(pathKey) || saved.has(pathKey)) continue
-                const candidate = recent.flatMap(record => record.answers)
-                    .find(([path, value]) => path === pathKey && acceptsFlowValue(leaf, value))
-                if (candidate) saved.set(...candidate)
-            }
-        }
-        const contract = flowContract(tree, slice)
-        const durations = recent.flatMap(record => record.contract === contract && record.durationMs !== undefined
-            ? [record.durationMs] : []).sort((a, b) => a - b)
-        const middle = Math.floor(durations.length / 2)
-        const estimate = durations.length < 3 ? undefined
-            : durations.length % 2 ? durations[middle] : (durations[middle - 1] + durations[middle]) / 2
-        const approvedAnswers = restored && new Map(Array.from(restored).filter(([path]) => restorablePaths.has(path)))
-        return {
-            ...generateTelegramForm(
-                command, description, tree, saved, ctx.manager.locale === 'ru', input, approvedAnswers,
-                async () => !await this.dispatcher.checkAccess(command, ctx, this.ContextType()),
-                estimate,
-                path => async (file, uploadContext) => {
-                    if (!canUpload) throw new Error('Document uploads are unavailable')
-                    if (await this.dispatcher.checkAccess(command, uploadContext, this.ContextType())) {
-                        throw new Error('Command access has changed')
-                    }
-                    return this.inputFiles!.upload(uploadContext, command, path, file)
-                },
-                this.listFields(command, tree),
-                async () => {
-                    const quote = await this.dispatcher.quoteBatch([command], ctx, this.ContextType())
-                    const item = quote?.items[0]
-                    if (!item) return undefined
-                    const text = item.unavailable ? 'This run is unavailable.'
-                        : item.subscription ? 'Covered by your subscription.'
-                        : item.covered ? `Run price: ${item.credits} credits.`
-                        : `Run price: ${item.credits} credits. Open /credits to top up.`
-                    return { text, covered: item.covered }
-                },
-            ),
-            restorablePaths,
-        }
-    }
-
-    private restorablePaths(command: string): Set<string> {
-        const allowed = this.tgConfig?.draftFields
-        return new Set(allowed && Object.hasOwn(allowed, command) ? allowed[command] : [])
-    }
-
-    private listFields(command: string, tree: Parameters<typeof walkArgLeaves>[0]): Map<string, readonly string[]> {
-        const config = this.tgConfig?.listFields
-        const result = new Map<string, readonly string[]>()
-        if (!config || !Object.hasOwn(config, command)) return result
-        const fields = config[command]
-        for (const { pathKey, leaf } of walkArgLeaves(tree)) {
-            if (leaf.type === 'string' && !leaf.choices.length && leaf.displayHint !== 'telegram:document'
-                && Object.hasOwn(fields, pathKey)) result.set(pathKey, fields[pathKey])
-        }
-        return result
-    }
-
     async openInputFile(ctx: TgContext, command: string, path: string, token: string): Promise<AsyncIterable<Buffer>> {
         if (!this.inputFiles) throw new Error('Input file storage is unavailable')
         return this.inputFiles.open(ctx, command, path, token)
-    }
-
-    private async readFlowSavedValues(ctx: TgContext, command: string, tree: Parameters<typeof walkArgLeaves>[0], slice?: string) {
-        const values = new Map<string, string>()
-        const repos = this.dispatcher.repos
-        if (!repos || slice === 'intercom' || !this.dispatcher.isService(command)) return values
-        const leaves = Array.from(walkArgLeaves(tree)).filter(({ leaf }) => leaf.persistent && leaf.displayHint !== 'telegram:document')
-        if (!leaves.length) return values
-        const saved = await loadSavedSources(repos, String(ctx.manager.userId), command)
-        for (const { pathKey, leaf } of leaves) {
-            const entry = saved.get(pathKey.startsWith('args/') && !slice ? pathKey : `args/${pathKey}`)
-            if (entry && acceptsFlowValue(leaf, entry.value)) values.set(pathKey, entry.value)
-        }
-        return values
-    }
-
-    private defaultFlow(): TelegramGuidedFlow {
-        return this.createFlow({
-            home: 'home',
-            screens: {
-                home: {
-                    text: (_answers, ctx) => this.tgConfig?.botName ?? ctx.botInfo.first_name,
-                    rows: async (_answers, ctx) => {
-                        const ru = ctx.manager.locale === 'ru'
-                        const rows: TelegramFlowAction[][] = [
-                            [{ kind: 'screen', label: ru ? 'Команды' : 'Tools', to: 'tools' }],
-                            [{ kind: 'screen', label: ru ? 'Профиль' : 'Profile', to: 'profile' }],
-                            [{ kind: 'command', label: ru ? 'Помощь' : 'Help', command: 'help' }],
-                        ]
-                        if (this.activityRepo) rows.splice(1, 0,
-                            [{ kind: 'screen', label: ru ? 'История' : 'History', to: 'history' },
-                             { kind: 'screen', label: ru ? 'Пресеты' : 'Presets', to: 'presets' }],
-                        )
-                        if (this.activityRepo) {
-                            rows.push([{ kind: 'screen', to: 'popular', label: ru ? 'Популярные' : 'Popular' }])
-                            const runs = await this.activityRepo.list(...activityOwner(ctx), 'run', 20)
-                            const known = new Set((await this.dispatcher.commandsFor(ctx, this.ContextType()))
-                                .map(entry => entry.command))
-                            const repeated = new Map<string, { id: string; count: number }>()
-                            for (const run of runs) {
-                                if (run.outcome !== 'success' || !known.has(run.command)) continue
-                                const recent = repeated.get(run.command)
-                                if (recent) recent.count++
-                                else repeated.set(run.command, { id: run.id, count: 1 })
-                            }
-                            const usuals = [...repeated].sort((a, b) => b[1].count - a[1].count).slice(0, 3)
-                            rows.unshift(...usuals.map(([command, run]): TelegramFlowAction[] => [{
-                                kind: 'form', command, activityId: run.id, label: ru ? `Повторить /${command}` : `Again /${command}`,
-                            }]))
-                        }
-                        const jobs = this.dispatcher.listUserDashboards(TelegramUI.UserIdFromCtx(ctx)).filter(entry => entry.dashboard.isAttached)
-                        if (jobs.length) rows.unshift([{
-                            kind: 'screen', to: 'jobs', label: ru ? `Активные задачи (${jobs.length})` : `Active jobs (${jobs.length})`,
-                        }])
-                        return rows
-                    },
-                },
-                tools: {
-                    text: (answers, ctx) => {
-                        const title = ctx.manager.locale === 'ru' ? 'Выберите команду' : 'Choose a tool'
-                        const query = answers.get('tool-query')
-                        return query ? `${title}\n${query}` : title
-                    },
-                    rows: async (answers, ctx) => {
-                        const ru = ctx.manager.locale === 'ru'
-                        const query = answers.get('tool-query')?.trim().toLowerCase() ?? ''
-                        const section = answers.get('tool-section') || undefined
-                        const { entries: commands, sections } = await this.dispatcher.commandMenuFor(ctx, this.ContextType(), {
-                            query, section, locale: ctx.manager.locale, includeBuiltIns: false, exclude: ['start'],
-                        })
-                        const size = 8
-                        const pageKey = `tool-page:${section ?? ''}:${query}`
-                        const page = Math.min(Number(answers.get(pageKey) ?? 0), Math.max(0, Math.ceil(commands.length / size) - 1))
-                        const rows: TelegramFlowAction[][] = commands.slice(page * size, (page + 1) * size)
-                            .map(entry => [{ kind: 'form', label: entry.label, command: entry.command }])
-                        const sectionPage = Math.min(Number(answers.get('section-page') ?? 0),
-                            Math.max(0, Math.ceil(sections.length / size) - 1))
-                        const filters: TelegramFlowAction[][] = section
-                            ? [[{ kind: 'screen', to: 'tools', replace: true, label: ru ? 'Все разделы' : 'All sections', values: { 'tool-section': '' } }]]
-                            : sections.slice(sectionPage * size, (sectionPage + 1) * size).map(group => [{
-                                kind: 'screen', to: 'tools', replace: true, label: group.label, values: { 'tool-section': group.id },
-                            }])
-                        const sectionNav: TelegramFlowAction[] = []
-                        if (!section && sectionPage > 0) sectionNav.push({
-                            kind: 'screen', to: 'tools', replace: true,
-                            label: ru ? '‹ Разделы' : '‹ Sections', values: { 'section-page': String(sectionPage - 1) },
-                        })
-                        if (!section && (sectionPage + 1) * size < sections.length) sectionNav.push({
-                            kind: 'screen', to: 'tools', replace: true,
-                            label: ru ? 'Разделы ›' : 'Sections ›', values: { 'section-page': String(sectionPage + 1) },
-                        })
-                        if (sectionNav.length) filters.push(sectionNav)
-                        rows.unshift(...filters)
-                        const navigation: TelegramFlowAction[] = []
-                        if (page > 0) navigation.push({ kind: 'screen', to: 'tools', label: '‹', replace: true, values: { [pageKey]: String(page - 1) } })
-                        if ((page + 1) * size < commands.length) {
-                            navigation.push({ kind: 'screen', to: 'tools', label: '›', replace: true, values: { [pageKey]: String(page + 1) } })
-                        }
-                        if (navigation.length) rows.push(navigation)
-                        rows.push([{ kind: 'screen', to: 'search', label: ru ? 'Поиск' : 'Search' }])
-                        if (query) rows.push([{
-                            kind: 'screen', to: 'tools', label: ru ? 'Сбросить поиск' : 'Clear search',
-                            replace: true, values: { 'tool-query': '', [`tool-page:${section ?? ''}:`]: '0' },
-                        }])
-                        rows.push([{ kind: 'back', label: ru ? 'Назад' : 'Back' }])
-                        return rows
-                    },
-                },
-                search: {
-                    text: (_answers, ctx) => ctx.manager.locale === 'ru'
-                        ? 'Отправьте название или описание команды.' : 'Send a tool name or description.',
-                    prompt: {
-                        key: 'tool-query', mode: 'text', replace: true,
-                        next: 'tools',
-                        validate: (value, _answers, ctx) => value.trim() && value.length <= 100
-                            ? undefined
-                            : (ctx.manager.locale === 'ru' ? 'Введите до 100 символов.' : 'Enter up to 100 characters.'),
-                    },
-                    rows: (_answers, ctx) => [[{
-                        kind: 'back', label: ctx.manager.locale === 'ru' ? 'Отмена' : 'Cancel',
-                    }]],
-                },
-                profile: {
-                    text: (_answers, ctx) => ctx.manager.locale === 'ru'
-                        ? `Профиль\n${ctx.manager.name}\nЯзык · Русский`
-                        : `Profile\n${ctx.manager.name}\nLanguage · English`,
-                    rows: (_answers, ctx) => [
-                        [{ kind: 'screen-task', name: 'language', label: ctx.manager.locale === 'ru' ? 'Switch to English' : 'Переключить на русский' }],
-                        [{ kind: 'back', label: ctx.manager.locale === 'ru' ? 'Назад' : 'Back' }],
-                    ],
-                    tasks: {
-                        language: async (_answers, ctx) => {
-                            const locale = ctx.manager.locale === 'ru' ? 'en' : 'ru'
-                            await this.requireRepos('Telegram profile').manager.updateById(ctx.manager.id, { locale })
-                            ctx.manager.locale = locale
-                        },
-                    },
-                },
-                jobs: {
-                    text: (_answers, ctx) => ctx.manager.locale === 'ru' ? 'Активные задачи' : 'Active jobs',
-                    rows: (_answers, ctx) => {
-                        const ru = ctx.manager.locale === 'ru'
-                        const rows: TelegramFlowAction[][] = this.dispatcher.listUserDashboards(TelegramUI.UserIdFromCtx(ctx))
-                            .filter(entry => entry.dashboard.isAttached).slice(-20).reverse()
-                            .map(({ serviceName, dashboard }) => [{
-                                kind: 'screen', to: 'job', values: { 'job-id': dashboard.runId },
-                                label: `/${serviceName} · ${new Date(dashboard.startedAt).toISOString().slice(11, 19)} UTC`,
-                            }])
-                        rows.push([{ kind: 'back', label: ru ? 'Назад' : 'Back' }])
-                        return rows
-                    },
-                },
-                popular: {
-                    text: (_answers, ctx) => ctx.manager.locale === 'ru' ? 'Популярные команды' : 'Popular tools',
-                    rows: async (_answers, ctx) => {
-                        const ru = ctx.manager.locale === 'ru'
-                        const known = new Set((await this.dispatcher.commandsFor(ctx, this.ContextType())).map(entry => entry.command))
-                        const rows: TelegramFlowAction[][] = (await this.activityRepo?.popular(activityOwner(ctx)[0], 25) ?? [])
-                            .filter(entry => known.has(entry.command)).slice(0, 5)
-                            .map(({ command }) => [{ kind: 'form', command, label: `/${command}` }])
-                        rows.push([{ kind: 'back', label: ru ? 'Назад' : 'Back' }])
-                        return rows
-                    },
-                },
-                job: {
-                    text: (_answers, ctx) => ctx.manager.locale === 'ru' ? 'Прогресс задачи' : 'Job progress',
-                    rows: (_answers, ctx) => [[{
-                        kind: 'screen-task', name: 'show', label: ctx.manager.locale === 'ru' ? 'Показать прогресс' : 'Show progress',
-                    }], [{ kind: 'back', label: ctx.manager.locale === 'ru' ? 'Назад' : 'Back' }]],
-                    tasks: {
-                        show: async (answers, ctx) => {
-                            const target = this.dispatcher.listUserDashboards(TelegramUI.UserIdFromCtx(ctx))
-                                .find(({ dashboard }) => dashboard.isAttached && dashboard.runId === answers.get('job-id'))
-                            if (target && !await this.dispatcher.checkAccess(target.serviceName, ctx, this.ContextType(), false)
-                                && target.dashboard.isAttached) {
-                                await target.dashboard.reattach()
-                            } else {
-                                await ctx.reply(ctx.manager.locale === 'ru' ? 'Задача больше недоступна.' : 'This job is no longer available.')
-                            }
-                            return 'jobs'
-                        },
-                    },
-                },
-                ...(this.activityRepo ? activityScreens(this.activityRepo) : {}),
-            },
-        })
-    }
-
-    private async runFlowCommand(
-        ctx: TgContext,
-        action: Extract<TelegramFlowAction, { kind: 'run' }>,
-        answers: ReadonlyMap<string, string>,
-        batch = false,
-    ): Promise<TelegramFlowRunResult> {
-        const files: InputFileUse[] = []
-        let outcome: Parameters<InputFileUse['release']>[0] = 'retry'
-        try {
-            return await this.runFlowWithInputFiles(ctx, action, answers, files, state => { outcome = state }, batch)
-        } finally {
-            for (const file of files) {
-                await file.release(outcome).catch(() => log.warn('Telegram input document cleanup deferred to expiry'))
-            }
-        }
-    }
-
-    private async runFlowWithInputFiles(
-        ctx: TgContext,
-        action: Extract<TelegramFlowAction, { kind: 'run' }>,
-        answers: ReadonlyMap<string, string>,
-        files: InputFileUse[],
-        setOutcome: (outcome: Parameters<InputFileUse['release']>[0]) => void,
-        batch: boolean,
-    ): Promise<TelegramFlowRunResult> {
-        const command = action.command
-        const denied = await this.dispatcher.checkAccess(command, ctx, this.ContextType())
-        if (denied) return batch ? { success: false, outputText: denied.markup?.text } : this.replyByCommandResult(ctx, denied)
-        const userId = TelegramUI.UserIdFromCtx(ctx)
-        const { tree, slice } = await this.descriptorCompiler.compile(command, userId, this.dispatcher, ctx)
-        const leaves = new Map(Array.from(walkArgLeaves(tree), entry => [entry.pathKey, entry.leaf]))
-        const listFields = this.listFields(command, tree)
-        const values = new Map<string, string>()
-        const inputFiles = new Map<string, FileHandle>()
-        const executor = this.dispatcher.tryGetInvokable(command)
-        const local = executor && isOneShot(executor.invokable)
-        const ru = ctx.manager.locale === 'ru'
-        const invalidValue = ru ? 'Проверьте введённое значение.' : 'Check the value you entered.'
-        const missingValue = ru ? 'Заполните обязательное поле.' : 'Fill in the required field.'
-        const correct = async (path: string, message: string): Promise<void | TelegramFlowCorrection> => {
-            const source = action.args && Object.hasOwn(action.args, path) ? action.args[path] : undefined
-            if (source && 'answer' in source) return { answerKey: source.answer, message }
-            if (batch) return { answerKey: path, message }
-            await ctx.reply(message)
-        }
-        for (const [path, source] of Object.entries(action.args ?? {})) {
-            const leaf = leaves.get(path)
-            if (!leaf) {
-                return correct(path, ru ? 'Параметры команды изменились. Откройте /menu.' : 'The command parameters changed. Open /menu.')
-            }
-            const value = 'answer' in source ? answers.get(source.answer) : source.value
-            if (value === undefined) continue
-            if (!acceptsFlowValue(leaf, value)) {
-                return correct(path, invalidValue)
-            }
-            if (leaf.displayHint === 'telegram:document') {
-                const use = await this.inputFiles?.acquire(ctx, command, path, value)
-                if (!use) {
-                    return correct(path, ru ? 'Файл недоступен. Прикрепите его снова.' : 'The file is unavailable. Attach it again.')
-                }
-                files.push(use)
-                const file = use.handle
-                if (!local) {
-                    inputFiles.set(slice ? `${slice}/${path}` : path, file)
-                    values.set(path, file.name)
-                    continue
-                }
-            }
-            values.set(path, value)
-        }
-        const saved = await this.readFlowSavedValues(ctx, command, tree, slice)
-        for (const [path, value] of saved) {
-            if (!values.has(path)) values.set(path, value)
-        }
-        for (const [path, leaf] of leaves) {
-            const choices = listFields.get(path)
-            const value = values.get(path)
-            if (choices && value !== undefined && !readListField(value, choices, leaf.required)) return correct(path, invalidValue)
-            if (leaf.required && !values.get(path) && (leaf.default === undefined || leaf.displayHint === 'telegram:document')) {
-                return correct(path, missingValue)
-            }
-        }
-        for (const plugin of this.plugins) {
-            if (plugin.onBeforeCommand && !await plugin.onBeforeCommand(command, `/${command}`, ctx)) return
-        }
-        const raw = slice
-            ? new Map(Array.from(values, ([path, value]) => [`${slice}/${path}`, value]))
-            : values
-        const startedAt = performance.now()
-        setOutcome('uncertain')
-        let response = await this.dispatcher.executeCompiled(userId, {
-            command, raw, proxy: new CmdArgumentProxy(values, tree),
-            ...(inputFiles.size ? { inputFiles } : {}),
-            ...(batch ? { showRunPanel: false } : {}),
-        }, ctx, this)
-        const outcome = response.uncertain ? 'uncertain' : !response.validationFailed && (response.success || response.completed)
-            ? 'completed' : 'retry'
-        for (const file of files.splice(0)) {
-            await file.release(outcome).catch(() => log.warn('Telegram input document cleanup deferred to expiry'))
-        }
-        const durationMs = Math.round(performance.now() - startedAt)
-        for (const plugin of this.plugins) {
-            if (plugin.onAfterCommand) response = await plugin.onAfterCommand(command, response, ctx)
-        }
-        const failure = response.validationFailed
-        if (failure) {
-            const path = slice && failure.argPath.startsWith(`${slice}/`)
-                ? failure.argPath.slice(slice.length + 1)
-                : failure.argPath
-            return correct(path, invalidValue)
-        }
-        let activity: { id: string; command: string } | undefined
-        if (this.activityRepo) {
-            const allowed = this.restorablePaths(command)
-            const id = crypto.randomUUID()
-            try {
-                await this.activityRepo.recordRun(...activityOwner(ctx), {
-                    id, command, kind: 'run', createdAt: Date.now(),
-                    outcome: response.success ? 'success' : 'failed',
-                    contract: flowContract(tree, slice), durationMs,
-                    answers: Array.from(values).filter(([path, value]) => allowed.has(path) && value.length <= 2048
-                        && leaves.get(path)?.displayHint !== 'telegram:document'),
-                })
-                if (!response.uncertain) activity = { id, command }
-            } catch {
-                log.warn('Telegram could not save the run history')
-            }
-        }
-        const outputText = response.markup?.text
-        if (batch) return { success: response.success, activity, outputText }
-        if (response.success && activity && outputText && chunkForTelegram(outputText).length === 1) {
-            return { success: true, activity, outputText }
-        }
-        try {
-            await this.replyByCommandResult(ctx, response)
-            return { success: response.success, activity }
-        } catch {
-            log.warn('Telegram could not deliver the run result')
-            const text = response.markup?.text
-            return { success: response.success, activity, undeliveredText: text && text.length <= 16_384 ? text : undefined }
-        }
     }
 
     setAuthGate(gate: IAuthGate<TgContext, TgContext>): this {
@@ -661,6 +200,7 @@ export class TelegramUI extends BaseUI<TgContext> {
         botName: z.string().min(1).default('CmdHub'),
         welcomeBanner: TelegramWelcomeBannerSchema.optional(),
         billingBatchMode: z.enum(['full', 'partial']).default('full'),
+        starsExcessPaymentMode: z.enum(['automatic', 'review']).default('automatic'),
         starsReconcileIntervalMs: z.number().int().min(0).max(86_400_000)
             .refine(interval => interval === 0 || interval >= 30_000).default(60_000),
         starsPackages: z.record(z.string().regex(/^[A-Za-z0-9_-]{1,36}$/), z.object({ stars: z.number().int().positive().safe(), credits: z.number().int().positive().safe() })).default({}),
@@ -723,6 +263,11 @@ export class TelegramUI extends BaseUI<TgContext> {
         if (!this.dispatcher) {
             this.dispatcher = new CmdDispatcher<TgContext>()
         }
+        this.forms = new FormProvider({
+            dispatcher: this.dispatcher, config: cfg, activityRepo: this.activityRepo, inputFiles: this.inputFiles,
+            reply: (ctx, result) => this.replyByCommandResult(ctx, result),
+        })
+        this.flowRunner = new FlowCommandRunner(this.forms, this, this.plugins)
         const repos = this.attachReposFromApp(app)
         this.historyRecorder = new HistoryRecorder(repos)
         if (!this.authGate) {
@@ -815,60 +360,8 @@ export class TelegramUI extends BaseUI<TgContext> {
         await this.bot.telegram.deleteMessage(await this.telegramRecipient(user_id), Number(message_id))
     }
 
-    /** Deliver a file emitted by a node-side service. Buffers bytes from
-     *  the hub-side `IFileBackend` (capped at the Telegram document limit
-     *  to avoid OOM on accidental huge handles) and sends as a document
-     *  with the original filename. */
     async onFile(userId: string, handle: FileHandle, bytes: AsyncIterable<Buffer>, delivery?: FileDeliveryContext): Promise<void> {
-        const recipient = await this.telegramRecipient(userId)
-        try {
-            await this.sendFile(recipient, handle, bytes)
-        } catch (error) {
-            if (!delivery || this.unreachable.has(String(recipient))) throw error
-            const now = Date.now()
-            for (const [id, retry] of this.fileRetries) {
-                if (retry.expires <= now) this.fileRetries.delete(id)
-            }
-            if (this.fileRetries.size >= 256) throw error
-            const token = crypto.randomUUID()
-            const message = await this.deliver(recipient, () => this.bot.telegram.sendMessage(recipient,
-                'The file could not be delivered. You can resend it without running the command again.', {
-                    reply_markup: { inline_keyboard: [[{ text: 'Resend file', callback_data: `file_retry:${token}` }]] },
-                },
-            ))
-            this.fileRetries.set(token, {
-                userId, messageId: message.message_id, handle, delivery, expires: now + 30 * 60 * 1000, busy: false,
-            })
-        }
-    }
-
-    private async sendFile(recipient: string | number, handle: FileHandle, bytes: AsyncIterable<Buffer>): Promise<void> {
-        const TELEGRAM_DOCUMENT_LIMIT = 50 * 1024 * 1024
-        if (handle.size > TELEGRAM_DOCUMENT_LIMIT) {
-            await this.bot.telegram.sendMessage(
-                recipient,
-                `${UiUnicodeSymbols.error} File "${handle.name}" is ${handle.size}B — over Telegram's 50MB document limit; not delivered.`,
-            )
-            return
-        }
-        const chunks: Buffer[] = []
-        let total = 0
-        for await (const chunk of bytes) {
-            total += chunk.length
-            if (total > TELEGRAM_DOCUMENT_LIMIT) {
-                await this.bot.telegram.sendMessage(
-                    recipient,
-                    `${UiUnicodeSymbols.error} File "${handle.name}" exceeded Telegram's 50MB document limit during read; not delivered.`,
-                )
-                return
-            }
-            chunks.push(chunk)
-        }
-        const sent = await this.deliver(recipient, () => this.bot.telegram.sendDocument(recipient, {
-            source: Buffer.concat(chunks),
-            filename: handle.name,
-        }))
-        this.guidedFlow?.observeMessage(Number(recipient), sent.message_id)
+        await this.files.send(await this.telegramRecipient(userId), userId, handle, bytes, delivery)
     }
 
     /** Fire-and-forget wrapper for slow `bot.action`/`bot.command` handlers.
@@ -945,36 +438,7 @@ export class TelegramUI extends BaseUI<TgContext> {
     }
 
     private async setupActions() {
-        this.bot.action(/^file_retry:([a-f0-9-]+)$/, async ctx => {
-            const token = ctx.match[1]
-            const retry = this.fileRetries.get(token)
-            if (!retry || retry.expires <= Date.now() || ctx.chat?.type !== 'private'
-                || retry.userId !== TelegramUI.UserIdFromCtx(ctx) || retry.messageId !== ctx.callbackQuery.message?.message_id) {
-                await ctx.answerCbQuery('This delivery is unavailable.')
-                return
-            }
-            if (retry.busy) {
-                await ctx.answerCbQuery()
-                return
-            }
-            retry.busy = true
-            this.dispatchAsync('file delivery', ctx, async () => {
-                try {
-                    if (await this.dispatcher.checkAccess(retry.delivery.command, ctx as unknown as TgContext, this.ContextType(), false)) {
-                        this.fileRetries.delete(token)
-                        await ctx.reply('This delivery is unavailable.')
-                        return
-                    }
-                    await this.sendFile(ctx.chat!.id, retry.handle, retry.delivery.read())
-                    this.fileRetries.delete(token)
-                    await ctx.deleteMessage().catch(() => undefined)
-                } catch {
-                    await ctx.reply('The file is unavailable or delivery failed. Try again if it is still available.')
-                } finally {
-                    retry.busy = false
-                }
-            })
-        })
+        this.files.register(this.bot)
         this.bot.action(RegExp('dashboard_*'), (ctx) => {
             this.dispatchAsync('dashboard', ctx, async () => {
                 const action = String(ctx.match.input.slice('msg_bonder_'.length))
@@ -1178,7 +642,7 @@ export class TelegramUI extends BaseUI<TgContext> {
     private async setup() {
         if (this.billingLedger) {
             setupTelegramBilling(this.bot, this.billingLedger, this.tgConfig?.starsPackages ?? {},
-                telegramId => this.resolveBillingAccount(telegramId))
+                telegramId => this.resolveBillingAccount(telegramId), this.tgConfig?.starsExcessPaymentMode)
         }
         await this.setupAuth()
 
@@ -1196,7 +660,17 @@ export class TelegramUI extends BaseUI<TgContext> {
             screens: custom.includeActivityScreens && this.activityRepo
                 ? { ...activityScreens(this.activityRepo), ...custom.screens }
                 : custom.screens,
-        }) : this.defaultFlow()
+        }) : this.createFlow({
+            home: 'home',
+            screens: defaultScreens({
+                dispatcher: this.dispatcher,
+                activityRepo: this.activityRepo,
+                botName: this.tgConfig?.botName,
+                saveLocale: async (id, locale) => {
+                    await this.requireRepos('Telegram profile').manager.updateById(id, { locale })
+                },
+            }),
+        })
         this.bot.use(async (ctx, next) => {
             const callback = ctx.callbackQuery
             if (ctx.chat?.type === 'private' && callback?.message) {
@@ -1316,6 +790,7 @@ export class TelegramUI extends BaseUI<TgContext> {
         if (interval && this.billingLedger && this.systemConfigRepo) {
             this.stopStarsReconciliation = startStarsReconciliation(
                 this.bot, this.billingLedger, this.systemConfigRepo, telegramId => this.resolveBillingAccount(telegramId), interval,
+                this.tgConfig?.starsExcessPaymentMode,
             )
         }
     }

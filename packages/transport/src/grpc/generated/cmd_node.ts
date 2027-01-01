@@ -124,6 +124,12 @@ export interface Command {
    * cross-node compatibilityId consistency check.
    */
   requires: string[];
+  /** Omitted by older nodes. An empty list means no RPC is needed. */
+  preflightFields?: PreflightFields | undefined;
+}
+
+export interface PreflightFields {
+  paths: string[];
 }
 
 export interface CommandArgTree {
@@ -246,6 +252,22 @@ export interface ConfigReloadResponse {
 
 export interface GetManifestRequest {
   nodeId: string;
+}
+
+/** Advisory leaf validation only. Files and session state stay on the hub. */
+export interface PreflightRequest {
+  commandName: string;
+  args: { [key: string]: string };
+}
+
+export interface PreflightRequest_ArgsEntry {
+  key: string;
+  value: string;
+}
+
+export interface PreflightResponse {
+  /** Schema paths only. Validator messages can contain private values. */
+  invalidPaths: string[];
 }
 
 export interface InvokeClient {
@@ -886,7 +908,16 @@ export const NodeManifest: MessageFns<NodeManifest> = {
 };
 
 function createBaseCommand(): Command {
-  return { name: "", compatibilityId: "", version: "", description: "", args: undefined, aliases: [], requires: [] };
+  return {
+    name: "",
+    compatibilityId: "",
+    version: "",
+    description: "",
+    args: undefined,
+    aliases: [],
+    requires: [],
+    preflightFields: undefined,
+  };
 }
 
 export const Command: MessageFns<Command> = {
@@ -911,6 +942,9 @@ export const Command: MessageFns<Command> = {
     }
     for (const v of message.requires) {
       writer.uint32(58).string(v!);
+    }
+    if (message.preflightFields !== undefined) {
+      PreflightFields.encode(message.preflightFields, writer.uint32(66).fork()).join();
     }
     return writer;
   },
@@ -984,6 +1018,14 @@ export const Command: MessageFns<Command> = {
             message.requires.push(reader.string());
             continue;
           }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.preflightFields = PreflightFields.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1009,6 +1051,11 @@ export const Command: MessageFns<Command> = {
       args: isSet(object.args) ? CommandArgTree.fromJSON(object.args) : undefined,
       aliases: globalThis.Array.isArray(object?.aliases) ? object.aliases.map((e: any) => globalThis.String(e)) : [],
       requires: globalThis.Array.isArray(object?.requires) ? object.requires.map((e: any) => globalThis.String(e)) : [],
+      preflightFields: isSet(object.preflightFields)
+        ? PreflightFields.fromJSON(object.preflightFields)
+        : isSet(object.preflight_fields)
+        ? PreflightFields.fromJSON(object.preflight_fields)
+        : undefined,
     };
   },
 
@@ -1035,6 +1082,9 @@ export const Command: MessageFns<Command> = {
     if (message.requires?.length) {
       obj.requires = message.requires;
     }
+    if (message.preflightFields !== undefined) {
+      obj.preflightFields = PreflightFields.toJSON(message.preflightFields);
+    }
     return obj;
   },
 
@@ -1052,6 +1102,76 @@ export const Command: MessageFns<Command> = {
       : undefined;
     message.aliases = object.aliases?.map((e) => e) || [];
     message.requires = object.requires?.map((e) => e) || [];
+    message.preflightFields = (object.preflightFields !== undefined && object.preflightFields !== null)
+      ? PreflightFields.fromPartial(object.preflightFields)
+      : undefined;
+    return message;
+  },
+};
+
+function createBasePreflightFields(): PreflightFields {
+  return { paths: [] };
+}
+
+export const PreflightFields: MessageFns<PreflightFields> = {
+  encode(message: PreflightFields, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.paths) {
+      writer.uint32(10).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PreflightFields {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePreflightFields();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.paths.push(reader.string());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): PreflightFields {
+    return { paths: globalThis.Array.isArray(object?.paths) ? object.paths.map((e: any) => globalThis.String(e)) : [] };
+  },
+
+  toJSON(message: PreflightFields): unknown {
+    const obj: any = {};
+    if (message.paths?.length) {
+      obj.paths = message.paths;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PreflightFields>, I>>(base?: I): PreflightFields {
+    return PreflightFields.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PreflightFields>, I>>(object: I): PreflightFields {
+    const message = createBasePreflightFields();
+    message.paths = object.paths?.map((e) => e) || [];
     return message;
   },
 };
@@ -3049,6 +3169,283 @@ export const GetManifestRequest: MessageFns<GetManifestRequest> = {
   fromPartial<I extends Exact<DeepPartial<GetManifestRequest>, I>>(object: I): GetManifestRequest {
     const message = createBaseGetManifestRequest();
     message.nodeId = object.nodeId ?? "";
+    return message;
+  },
+};
+
+function createBasePreflightRequest(): PreflightRequest {
+  return { commandName: "", args: {} };
+}
+
+export const PreflightRequest: MessageFns<PreflightRequest> = {
+  encode(message: PreflightRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.commandName !== "") {
+      writer.uint32(10).string(message.commandName);
+    }
+    globalThis.Object.entries(message.args).forEach(([key, value]: [string, string]) => {
+      PreflightRequest_ArgsEntry.encode({ key: key as any, value }, writer.uint32(18).fork()).join();
+    });
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PreflightRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePreflightRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.commandName = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            const entry2 = PreflightRequest_ArgsEntry.decode(reader, reader.uint32());
+            if (entry2.value !== undefined) {
+              message.args[entry2.key] = entry2.value;
+            }
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): PreflightRequest {
+    return {
+      commandName: isSet(object.commandName)
+        ? globalThis.String(object.commandName)
+        : isSet(object.command_name)
+        ? globalThis.String(object.command_name)
+        : "",
+      args: isObject(object.args)
+        ? (globalThis.Object.entries(object.args) as [string, any][]).reduce(
+          (acc: { [key: string]: string }, [key, value]: [string, any]) => {
+            globalThis.Object.defineProperty(acc, key, {
+              value: globalThis.String(value),
+              enumerable: true,
+              configurable: true,
+              writable: true,
+            });
+            return acc;
+          },
+          {},
+        )
+        : {},
+    };
+  },
+
+  toJSON(message: PreflightRequest): unknown {
+    const obj: any = {};
+    if (message.commandName !== "") {
+      obj.commandName = message.commandName;
+    }
+    if (message.args) {
+      const entries = globalThis.Object.entries(message.args) as [string, string][];
+      if (entries.length > 0) {
+        obj.args = {};
+        entries.forEach(([k, v]) => {
+          obj.args[k] = v;
+        });
+      }
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PreflightRequest>, I>>(base?: I): PreflightRequest {
+    return PreflightRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PreflightRequest>, I>>(object: I): PreflightRequest {
+    const message = createBasePreflightRequest();
+    message.commandName = object.commandName ?? "";
+    message.args = (globalThis.Object.entries(object.args ?? {}) as [string, string][]).reduce(
+      (acc: { [key: string]: string }, [key, value]: [string, string]) => {
+        if (value !== undefined) {
+          acc[key] = globalThis.String(value);
+        }
+        return acc;
+      },
+      {},
+    );
+    return message;
+  },
+};
+
+function createBasePreflightRequest_ArgsEntry(): PreflightRequest_ArgsEntry {
+  return { key: "", value: "" };
+}
+
+export const PreflightRequest_ArgsEntry: MessageFns<PreflightRequest_ArgsEntry> = {
+  encode(message: PreflightRequest_ArgsEntry, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.key !== "") {
+      writer.uint32(10).string(message.key);
+    }
+    if (message.value !== "") {
+      writer.uint32(18).string(message.value);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PreflightRequest_ArgsEntry {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePreflightRequest_ArgsEntry();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.key = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.value = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): PreflightRequest_ArgsEntry {
+    return {
+      key: isSet(object.key) ? globalThis.String(object.key) : "",
+      value: isSet(object.value) ? globalThis.String(object.value) : "",
+    };
+  },
+
+  toJSON(message: PreflightRequest_ArgsEntry): unknown {
+    const obj: any = {};
+    if (message.key !== "") {
+      obj.key = message.key;
+    }
+    if (message.value !== "") {
+      obj.value = message.value;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PreflightRequest_ArgsEntry>, I>>(base?: I): PreflightRequest_ArgsEntry {
+    return PreflightRequest_ArgsEntry.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PreflightRequest_ArgsEntry>, I>>(object: I): PreflightRequest_ArgsEntry {
+    const message = createBasePreflightRequest_ArgsEntry();
+    message.key = object.key ?? "";
+    message.value = object.value ?? "";
+    return message;
+  },
+};
+
+function createBasePreflightResponse(): PreflightResponse {
+  return { invalidPaths: [] };
+}
+
+export const PreflightResponse: MessageFns<PreflightResponse> = {
+  encode(message: PreflightResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.invalidPaths) {
+      writer.uint32(10).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PreflightResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePreflightResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.invalidPaths.push(reader.string());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): PreflightResponse {
+    return {
+      invalidPaths: globalThis.Array.isArray(object?.invalidPaths)
+        ? object.invalidPaths.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.invalid_paths)
+        ? object.invalid_paths.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: PreflightResponse): unknown {
+    const obj: any = {};
+    if (message.invalidPaths?.length) {
+      obj.invalidPaths = message.invalidPaths;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PreflightResponse>, I>>(base?: I): PreflightResponse {
+    return PreflightResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PreflightResponse>, I>>(object: I): PreflightResponse {
+    const message = createBasePreflightResponse();
+    message.invalidPaths = object.invalidPaths?.map((e) => e) || [];
     return message;
   },
 };
@@ -5659,6 +6056,15 @@ export const CmdHubServiceClient = makeGenericClientConstructor(
 
 export type CmdNodeServiceService = typeof CmdNodeServiceService;
 export const CmdNodeServiceService = {
+  preflight: {
+    path: "/cmdhub.v1.CmdNodeService/Preflight" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: PreflightRequest): Buffer => Buffer.from(PreflightRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): PreflightRequest => PreflightRequest.decode(value),
+    responseSerialize: (value: PreflightResponse): Buffer => Buffer.from(PreflightResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): PreflightResponse => PreflightResponse.decode(value),
+  },
   invoke: {
     path: "/cmdhub.v1.CmdNodeService/Invoke" as const,
     requestStream: true as const,
@@ -5690,12 +6096,28 @@ export const CmdNodeServiceService = {
 } as const;
 
 export interface CmdNodeServiceServer extends UntypedServiceImplementation {
+  preflight: handleUnaryCall<PreflightRequest, PreflightResponse>;
   invoke: handleBidiStreamingCall<InvokeClient, InvokeServer>;
   configReload: handleUnaryCall<ConfigReloadRequest, ConfigReloadResponse>;
   getManifest: handleUnaryCall<GetManifestRequest, NodeManifest>;
 }
 
 export interface CmdNodeServiceClient extends Client {
+  preflight(
+    request: PreflightRequest,
+    callback: (error: ServiceError | null, response: PreflightResponse) => void,
+  ): ClientUnaryCall;
+  preflight(
+    request: PreflightRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: PreflightResponse) => void,
+  ): ClientUnaryCall;
+  preflight(
+    request: PreflightRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: PreflightResponse) => void,
+  ): ClientUnaryCall;
   invoke(): ClientDuplexStream<InvokeClient, InvokeServer>;
   invoke(options: Partial<CallOptions>): ClientDuplexStream<InvokeClient, InvokeServer>;
   invoke(metadata: Metadata, options?: Partial<CallOptions>): ClientDuplexStream<InvokeClient, InvokeServer>;

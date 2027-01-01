@@ -1,0 +1,17 @@
+{
+    "telegramBotToken": "",
+    "testerTelegramIds": [],
+    "masterTelegramIds": [],
+    "mongoUrl": "mongodb://127.0.0.1:27194/cmdhub_telegram_staging_report?replicaSet=telegram_stage&directConnection=true",
+    "hubPort": 27224,
+    "uploadPort": 27225,
+    "telegramTestEnvironment": false,
+    "starsPackages": {},
+    "starsExcessPaymentMode": "automatic",
+    "welcomeBanner": {
+        "description": "Compare two months of sales, see where refunds eroded revenue, and estimate the effect of reducing them. Try the sample store or upload your own CSV. Send /start to open the sales review.",
+        "translations": {
+            "ru": "Сравните продажи за два месяца, найдите потери из-за возвратов и оцените, сколько можно вернуть. Начните с примера магазина «Север» или загрузите свой CSV. Отправьте /start, чтобы открыть разбор."
+        }
+    }
+}

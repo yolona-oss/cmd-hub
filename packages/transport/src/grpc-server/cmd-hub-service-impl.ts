@@ -69,6 +69,7 @@ function toAggregated(m: NodeManifest): AggregatedManifest {
             args: protoToTree(c.args),
             aliases: c.aliases,
             requires: c.requires,
+            preflightPaths: c.preflightFields?.paths,
         })),
         services: m.services,
         configs: m.configs.map((c) => ({ name: c.name, scope: c.scope, fields: c.fields })),

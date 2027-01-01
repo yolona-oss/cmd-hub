@@ -1,5 +1,6 @@
 module.exports = {
     preset: 'ts-jest',
+    coverageThreshold: { global: { statements: 53, branches: 45, functions: 46, lines: 56 } },
     testEnvironment: 'node',
     roots: ['<rootDir>/src'],
     moduleNameMapper: {

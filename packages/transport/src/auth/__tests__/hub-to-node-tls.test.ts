@@ -21,6 +21,7 @@ describe('hubToNodeCredentials', () => {
         server = new grpc.Server()
         server.addService(CmdNodeServiceService, {
             invoke: () => { /* unused */ },
+            preflight: (_c, cb) => cb({ code: grpc.status.UNIMPLEMENTED }),
             configReload: (_c, cb) => cb(null, { acknowledged: true }),
             getManifest: (_c, cb) => cb(null, manifest),
         } as CmdNodeServiceServer)

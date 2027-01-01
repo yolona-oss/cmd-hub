@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { CmdArg, type BaseUIContext, type OperatorPayoutPreference, type OperatorStatements, type OperatorTransferProvider } from '@cmd-hub/common'
 import type { CmdDispatcher } from '../ui/command-processor/dispatcher'
+import { acceptsRecipient, payoutRouteId } from './operator-auto-payout'
 
 class PayoutSettingsArgs {
     @CmdArg({ description: 'Settlement currency', required: true, position: 1 })
@@ -9,11 +10,14 @@ class PayoutSettingsArgs {
     @CmdArg({ description: 'Payout method', choices: ['manual', 'automatic'], required: true, position: 2 })
     method!: string
 
-    @CmdArg({ description: 'Provider-issued recipient ID for automatic transfers', position: 3 })
+    @CmdArg({ description: 'Provider token or wallet ID. Never enter card numbers', position: 3 })
     recipient?: string
 
     @CmdArg({ description: 'Maximum per automatic transfer in minor units', position: 4 })
     cap?: string
+
+    @CmdArg({ description: 'Payout route selected from the configured provider', position: 5 })
+    route?: string
 }
 
 class ConfirmPayoutSettingsArgs {
@@ -38,11 +42,16 @@ export function registerOperatorPayoutSettings(
             const rawCap = args.get('cap')
             const cap = Number(rawCap)
             const provider = getProvider()
+            const route = args.get('route')?.trim() || undefined
             if (!/^[A-Z][A-Z0-9]{2,9}$/.test(currency) || (method !== 'manual' && method !== 'automatic')) {
                 await ctx.reply('Enter a currency and payout method.')
                 return
             }
-            if (method === 'automatic' && (!provider?.currencies.includes(currency) || !recipient ||
+            if (method === 'automatic' && provider?.routes && (!recipient || !acceptsRecipient(provider, currency, route, recipient))) {
+                await ctx.reply(`Choose a valid recipient and route after the cap: ${provider.routes.map(payoutRouteId).join(', ')}. Never enter card numbers.`)
+                return
+            }
+            if (method === 'automatic' && (!provider?.currencies.includes(currency) || !recipient || (!provider.routes && route) ||
                 !/^[A-Za-z0-9._:-]{1,128}$/.test(recipient) || !rawCap || !/^\d+$/.test(rawCap) || !Number.isSafeInteger(cap) || cap < 1)) {
                 await ctx.reply('Automatic payouts require a configured provider, its recipient ID, and a positive cap in minor units.')
                 return
@@ -50,12 +59,12 @@ export function registerOperatorPayoutSettings(
             const now = Date.now()
             for (const [id, entry] of pending) if (entry.expires <= now) pending.delete(id)
             const settings: OperatorPayoutPreference = method === 'manual' ? { currency, method }
-                : { currency, method, recipient, capMinorUnits: cap, provider: provider!.id }
+                : { currency, method, recipient, ...(route && { route }), capMinorUnits: cap, provider: provider!.id }
             const code = randomUUID()
             pending.set(ctx.manager.id, { code, settings, expires: now + 300_000 })
             await ctx.reply([
                 `${currency} payouts: ${method}`,
-                method === 'automatic' && `Provider: ${provider!.id} · recipient: ${recipient!.length > 4 ? `…${recipient!.slice(-4)}` : 'set'} · maximum: ${cap} minor units`,
+                method === 'automatic' && `Provider: ${provider!.id} ${route ?? ''} · recipient: ${recipient!.length > 4 ? `…${recipient!.slice(-4)}` : 'set'} · maximum: ${cap} minor units`,
                 `Confirm within five minutes with /my_payout_confirm ${code}`,
             ].filter(Boolean).join('\n'))
         },
@@ -70,7 +79,10 @@ export function registerOperatorPayoutSettings(
                 await ctx.reply('This payout settings confirmation is unavailable.')
                 return
             }
-            if (change.settings.method === 'automatic' && getProvider()?.id !== change.settings.provider) {
+            const provider = getProvider()
+            const { settings } = change
+            if (settings.method === 'automatic' && (!provider || provider.id !== settings.provider ||
+                !acceptsRecipient(provider, settings.currency, settings.route, settings.recipient!))) {
                 await ctx.reply('The transfer provider has changed. Review your settings again.')
                 return
             }

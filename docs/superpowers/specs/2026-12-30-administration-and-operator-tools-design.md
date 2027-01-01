@@ -11,7 +11,7 @@ Give the hub master auditable Telegram controls for account, billing, and node a
 - `packages/core/src/ui/command-processor/dispatcher.ts` enforces roles on invocation. Administrative mutations must also resolve current privileges before writing.
 - `plugins/ui/telegram/src/telegram-ui.ts` builds the private menu and generated forms. Additional administration screens should use the existing typed command route and review step.
 - `packages/common/src/types/node-record.ts` and `packages/transport/src/registry/cmd-node-registry.ts` represent node registration and live state. The provisioning CLI already approves nodes. Telegram approval should use the same domain rules, regardless of entry point.
-- `docs/superpowers/specs/2026-12-29-identity-and-access-design.md` tracks the deferred command, node, and hub availability overview.
+- `docs/superpowers/specs/2026-12-29-identity-and-access-design.md` describes the command catalog and access boundaries for the availability overview.
 
 ## Decisions for approval
 
@@ -49,7 +49,7 @@ Exercise mutations against temporary staging accounts, plans, balances, and node
 - The focused operator test verifies current authorization, actor binding, replay, and master protection. The Billing and Credits staging preset uses temporary accounts to verify confirmation, replay rejection, and one persisted audit record without production credentials. Federation administration remains scoped to the Node Federation workstream.
 
 - The staging scenario also disabled an active node, observed rejection of new work without losing credits, re-enabled the node, then forcibly cancelled a paid run after a persisted checkpoint. The checkpoint charge remained captured.
-- Verification passed with `pnpm run build`, `pnpm run test` (including dependency checks), and `pnpm --filter @cmd-hub/telegram-staging run smoke --suite billing-and-credits`.
+- Verification passed with `pnpm run build`, `pnpm run test` (including dependency checks), and `pnpm --filter @cmd-hub/telegram-example run smoke --suite billing-and-credits`.
 
 
 ## Plan lifecycle and failure references
@@ -57,3 +57,17 @@ Exercise mutations against temporary staging accounts, plans, balances, and node
 The master can archive or restore a plan with `/admin_prepare plan-archive <plan>` or `/admin_prepare plan-restore <plan>`, followed by `/admin_confirm`. The plan's versions and prepaid terms remain intact. Archive blocks new renewal quotes and orders across all versions. Payments on orders prepared before archive can still complete. Publishing a newer version leaves the plan archived until a master restores it. Both changes use the ordinary administrative audit transaction.
 
 Unexpected command and Telegram handling failures display a short reference also present in the process log. Remote execution failures log their reference on the serving node. Expected validation and explicit service messages keep their normal display.
+
+## Statement review and command registration, 2027-01-01
+
+Billing and settlement commands now register separately. OperatorTools owns authorization, confirmation expiry, actor and UI binding, and the audit transaction. The refund preview identifies renewals and explains whether approval will revoke the term.
+
+Statement approval looks up the requested operator and period directly. The recent earnings view still returns at most 24 periods. A MongoDB regression test creates 25 periods, checks ownership and approves the oldest draft exactly once.
+
+## Availability pages, 2027-01-01
+
+The [availability command](../../telegram-flows.md#checking-availability) returns a single bounded page. The bare command remains the first-page entry point after rollback. Telegram limits the report to private chats. Authorization runs before reading the registry and again before replying after any configured hub probes.
+
+The report shares registry state, command allowlist and interface eligibility checks with dispatch. It also compares advertised commands with admitted pool members to explain catalog mismatches. It reads the pool without advancing round-robin selection. Each page reflects current data.
+
+The [operator tests](../../../packages/core/src/cmdhub/__tests__/operator-tools.test.ts) exercise the typed dispatcher with a simulated Telegram context. They reach 61 nodes and 52 providers of one command across pages, cover empty and unavailable commands, compare provider selection, revoke access between requests and during a probe, and simulate reachability failures. Live Telegram client verification remains open.

@@ -2,11 +2,11 @@
 
 These are commitments from the v1 design that must land in v2. v1 deliberately ships with seams in place so each of these is an additive change — no breaking API revisions on the plugin-author surface.
 
-## Example application and staging redesign
+## Telegram starter template
 
-The current `examples/report-bot` and `staging/telegram` are temporary v2 implementations. The example depends on the staging launcher, which makes it hard to copy and adapt as a standalone application.
+The combined [Telegram example](../examples/telegram/README.md) now has its own hub and node entry points, application catalog, starter commands, and isolated smoke scenarios. The [cmd-hub boilerplate](https://github.com/yolona-oss/cmd-hub-boilerplate) supplied the model for its small command and stateful counter.
 
-Use the [cmd-hub boilerplate](https://github.com/yolona-oss/cmd-hub-boilerplate) as the reference for the replacement. Give the example its own entry point, config, command registration, and service code. Make its first command runnable from a fresh checkout. Have staging launch the same app with isolated configuration and test data. Review whether the separate boilerplate repository still needs to be maintained after the new starter is usable.
+After the example is usable against a published v2 SDK from a clean checkout, decide whether to maintain a separate GitHub template or point the existing boilerplate repository here.
 
 ## Authentication hardening
 

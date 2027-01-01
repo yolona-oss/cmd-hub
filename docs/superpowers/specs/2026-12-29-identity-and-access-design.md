@@ -98,3 +98,19 @@ All UI lists and argument discovery use catalog and access results. Discovery ca
 
 - **Availability overview.** Design an operator-facing view of command, node, and hub availability. Show which catalog commands can run, which eligible nodes can serve each command, and why an entry is unavailable. Include node registration state and connectivity, plus reachability of the hubs visible to the operator. Design the hub listing and its permissions separately from node registration.
 - **Remote CLI.** Design an SSH-like workflow for connecting the CLI to a remote hub or node. Require authentication on connection and authorization for each target and action. The transport, credentials, and permissions model are future design work.
+
+## Migration rehearsal, 2027-01-01
+
+The [MongoDB rehearsal](../../../plugins/storage/mongo/src/migrations/__tests__/migration-rehearsal.test.ts) at `70b4a39` used Node 24.24.0, pnpm 10.33.0 and MongoDB 7.0.24 on loopback. It copied a stopped synthetic standalone database and restored separate upgrade and rollback copies. The [operator runbook](../../identity-migration.md) includes the reproduction steps.
+
+| Stage | Expected and observed result |
+| --- | --- |
+| v1 inventory | 41 documents across nine collections. Five managers each had an account, module, session, alias, configuration, history entry and pending deletion. There was one invitation. |
+| Blocked plans | Missing classifications, ambiguous account ownership, shared modules and shared sessions each blocked apply before any document or index changed. The shared-module case originally deleted data still referenced by a retained account. The migration now rejects that plan. |
+| Upgrade | 24 documents remained. Both Telegram managers and the local CLI retained their account IDs, settings, aliases, history and sessions. One missing account link was repaired. The web admin, invite signup and their data were removed. The unique user ID, Telegram identity and account owner indexes passed inspection. |
+| Repeat | The second apply found zero legacy managers. Documents and indexes matched the first result. Each retained account loaded its own saved service data. |
+| Rollback | **815 ms** from copying the untouched backup through database startup, inventory comparison, v1 storage checks and a final comparison. All 41 documents and original indexes matched. Upgrading this copy again reproduced the first upgrade. |
+
+The separate v1 process used the storage package built from `9b7906b` with automatic collection and index creation disabled. Before backup and after restore, it loaded all five managers, checked the legacy administrator and read settings and saved sessions for all four linked accounts. The intentionally missing link remained absent on v1.
+
+**Deployment verification remains open.** No deployment snapshot, deployment configuration or live bot was used. This small local timing excludes writer shutdown, traffic switching and transaction reconciliation. Require a timed isolated restore using the deployment's own backup, matching v1 build and configuration, and application smoke checks before cutover. A failed restore blocks that deployment.
