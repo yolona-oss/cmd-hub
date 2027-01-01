@@ -19,6 +19,7 @@ export const AppSettings = TelegramSettings.extend({
     mongoUrl: z.string().regex(/^mongodb:\/\/127\.0\.0\.1:\d+\/cmdhub_telegram_(?:staging|example)(?:_[A-Za-z0-9_]+)?\?/),
     hubPort: port,
     uploadPort: port,
+    starsExcessPaymentMode: z.enum(['automatic', 'review']).default('automatic'),
     starsPackages: z.record(z.string().regex(/^[A-Za-z0-9_-]{1,36}$/), z.object({
         stars: z.number().int().positive().safe(), credits: z.number().int().positive().safe(),
     })).default({}),
