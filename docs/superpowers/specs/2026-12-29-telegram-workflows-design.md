@@ -165,3 +165,9 @@ Bind callback IDs to the account, chat, screen message, action, and revision, wi
 | History defaults | Keep 30 days of run summaries and a rolling ranking window. Let apps configure retention and eligible values. |
 | Batch execution | Run selected commands sequentially by default. Allow later concurrency through hub execution limits. |
 | Rollout | Land the free path first with a fake billing capability in tests. Follow with rich input, express flow, and history. Integrate billing when its runtime capability is available. |
+
+## Implementation update, 2027-01-01
+
+The Telegram adapter delegates default screens, form preparation, guided command execution and file delivery to separate modules. Draft restoration and history recording share the field allowlist and exclude temporary documents. The flow still owns chat serialization, navigation and stale callback rejection. Batch review resolves a quote before building text and buttons, then checks it again at confirmation. Result actions and native pickers have their own modules.
+
+The dashboard registry tracks services and concurrent runs by principal. Cleanup preserves a replacement registered while the previous panel is being destroyed. Regression tests also cover owner checks and current command access on file retries.

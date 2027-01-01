@@ -185,3 +185,9 @@ Built as role-gated commands running through builder v2.
 - The shared crypto provider interface is available. The [Billing and Credits design](2026-12-30-billing-and-credits-design.md) leaves production provider integration to the application.
 - Operator settlements default to a 30% share of net period revenue, monthly closing, and a 1,000 RUB minimum. Currency, share, closing interval, minimum, and the period rates are configurable. See the [Node Federation design](2026-12-31-node-federation-design.md).
 - Hosting and deployment work follows the separate [infrastructure backlog](../../roadmap.md).
+
+## Stabilization verification, 2027-01-01
+
+The workspace build and all 562 tests passed with dependency checks. The local Telegram smoke suite passed file transport, basic routing, Report Bot, billing, operator administration and federation. These checks used simulated payment and payout providers. Live provider integration remains unverified.
+
+The [billing update](2026-12-30-billing-and-credits-design.md#renewal-recovery-and-refunds-2027-01-01) covers checkout recovery, access after refund approval and deployment limits. See the [operator update](2026-12-30-administration-and-operator-tools-design.md#statement-review-and-command-registration-2027-01-01) for historical statement approval and the [Telegram update](2026-12-29-telegram-workflows-design.md#implementation-update-2027-01-01) for guided forms and delivery. Web session state now lives in `web-sessions.ts`. Remote provider selection and session preparation remain separate from stream cleanup, and the dashboard decoder lives in `dashboard/proto-to-dashboard-event.ts`.

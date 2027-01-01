@@ -46,6 +46,23 @@ export async function reconcileStarsPage(
     return recovered
 }
 
+export async function verifyUnpaidRenewal(
+    orderId: string, ledger: ReconciliationLedger, resolveAccount: ResolveAccount,
+    readPage: (offset: number, signal: AbortSignal) => Promise<StarsTransactionPage>,
+): Promise<boolean> {
+    const signal = AbortSignal.timeout(15_000)
+    for (let offset = 0; ; offset += STARS_PAGE_SIZE) {
+        signal.throwIfAborted()
+        const page = await readPage(offset, signal)
+        const matches = page.transactions.filter(item => item.source?.invoice_payload === orderId)
+        if (matches.length) {
+            await reconcileStarsPage(ledger, { transactions: matches }, resolveAccount)
+            return false
+        }
+        if (page.transactions.length < STARS_PAGE_SIZE) return true
+    }
+}
+
 /** Sweep the history in bounded batches. Revisit the first page every cycle
  *  and repeat the sweep after reaching the end to tolerate shifting offsets. */
 export async function reconcileStarsHistory(

@@ -111,3 +111,13 @@ YooKassa documents disputes in its merchant cabinet. A master uses the confirmed
 - The workspace build, dependency check, 548 tests, and all three local Telegram staging presets passed. The added coverage exercises archived renewals and Stars history pagination across a failed provider request.
 - Billing and Credits smoke verifies a user-facing reference for a thrown remote command. Node Federation smoke verifies archived and restored plan state, actual paid dispatch, and payout statements for the serving operator.
 - Live rollout requires the customer-specific identity migration, configured provider credentials and HTTPS callback, and a production smoke with the selected hub and nodes.
+
+## Renewal recovery and refunds, 2027-01-01
+
+The Mongo ledger delegates to modules under `plugins/storage/mongo/src/repos/billing/`. They share the account lock and transaction in `BillingStore`. Quotes and reservations use the same eligibility, rollover and remaining allowance calculation. The dispatcher checks access before calling `BillableExecution`. Hub maintenance stops new billing and payout ticks and drains work in progress before shutdown.
+
+A verified refund on a fulfilled renewal reduces period revenue when recorded. The original payment remains intact. Replayed notifications do not deduct money twice. The master reviews renewals even in automatic credit refund mode. A partial refund leaves the term active. Approval of a full refund revokes that term, excludes its remaining allowance from future rollover calculations and preserves other paid terms. The approval amount must still match the cumulative refund. Previously captured runs remain recorded.
+
+A new Stars renewal confirmation can replace an interrupted checkout after one hour. For an existing claim with no timestamp, the first retry starts the hour. The bot checks transaction history through the last page before closing the old unpaid order. A matching receipt blocks replacement and triggers reconciliation. A failed or timed-out scan leaves the claim in place. The ordinary single-page `/credits_reconcile` command cannot cancel an order. If payment arrives during the scan, the conditional MongoDB update preserves the paid order.
+
+Operational limits remain. A full history scan has a 15-second deadline. For a very large history or a payment reported only after replacement, use `/paysupport` to reconcile with the provider before another payment. Previously missed refunds require provider reconciliation. The change does not rewrite closed statements or backfill provider events. Keep older hub writers stopped after recording a revocation because they cannot interpret the new field.

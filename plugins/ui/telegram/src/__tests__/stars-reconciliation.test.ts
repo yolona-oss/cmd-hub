@@ -1,5 +1,5 @@
 import type { BillingLedger } from '@cmd-hub/common'
-import { reconcileStarsHistory, reconcileStarsPage, STARS_PAGE_SIZE } from '../stars-reconciliation'
+import { reconcileStarsHistory, reconcileStarsPage, verifyUnpaidRenewal, STARS_PAGE_SIZE } from '../stars-reconciliation'
 
 it('recovers only matching incoming transactions for the authenticated purchaser', async () => {
     const fulfillPurchase = jest.fn()
@@ -53,4 +53,14 @@ it('saves only processed pages, retries failed pages and revisits the first page
     await expect(reconcileStarsHistory(ledger, async () => undefined, history, signal)).resolves.toBe(0)
     expect(readPage.mock.calls.map(([position]) => position)).toEqual([0, STARS_PAGE_SIZE, 0, STARS_PAGE_SIZE])
     expect(offset).toBe(0)
+})
+
+it('blocks checkout replacement when an older history page contains the renewal', async () => {
+    const ledger = {
+        pendingPurchase: jest.fn(), pendingRenewal: jest.fn(), fulfillPurchase: jest.fn(), fulfillRenewal: jest.fn(),
+    }
+    const page = jest.fn().mockResolvedValueOnce({ transactions: Array(100).fill({}) })
+        .mockResolvedValueOnce({ transactions: [{ source: { invoice_payload: 'order' } }] })
+    await expect(verifyUnpaidRenewal('order', ledger, jest.fn(), page)).resolves.toBe(false)
+    expect(page).toHaveBeenCalledTimes(2)
 })

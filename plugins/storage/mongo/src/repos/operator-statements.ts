@@ -146,7 +146,11 @@ export class MongoOperatorStatements implements OperatorStatements {
         })
     }
 
-    async listForOperator(managerId: string): Promise<OperatorStatement[]> {
+    async listForOperator(managerId: string, periodId?: string): Promise<OperatorStatement[]> {
+        if (periodId !== undefined) {
+            const statement = await this.statements.findOne({ _id: JSON.stringify([periodId, managerId]) })
+            return statement ? [statement] : []
+        }
         return this.statements.find({ operatorManagerId: managerId }).sort({ periodId: -1 }).limit(24).toArray()
     }
 
