@@ -185,3 +185,105 @@ it('quotes the same rollover allowance that reservations consume', async () => {
             .toBe(item.covered ? 'reserved' : 'credits-disabled')
     }
 })
+
+it('records a renewal chargeback once, preserves the case and revokes only after review', async () => {
+    time += 1000
+    const start = new Date(time)
+    const { order, receipt } = await prepare('dispute')
+    expect(await ledger.reportChargeback(order.id, 'case-1')).toEqual({ status: 'missing' })
+    await ledger.fulfillRenewal(receipt)
+    expect(await ledger.reportChargeback(order.id, 'case-1')).toEqual({ status: 'review' })
+    expect(await ledger.reportChargeback(order.id, 'case-1')).toEqual({ status: 'review' })
+    expect(await ledger.reportChargeback(order.id, 'case-2')).toEqual({ status: 'missing' })
+    expect(await ledger.reportRefund(receipt)).toEqual({ status: 'review' })
+    expect(await ledger.pendingRefunds(order.id)).toMatchObject([{ kind: 'chargeback', renewal: true, amount }])
+    expect((await ledger.latestSubscription('dispute'))?.id).toBe(order.id)
+    expect(await ledger.periodRevenue(start, new Date(time + 1))).toEqual([{ currency: 'XTR', netMinorUnits: '0' }])
+    expect(await ledger.approveReportedRefund(order.id, 12)).toMatchObject({ renewal: 'revoked' })
+    expect(await ledger.reportChargeback(order.id, 'case-1')).toMatchObject({ renewal: 'revoked' })
+})
+
+it('serializes competing chargeback claims across purchases and renewals', async () => {
+    const { order, receipt } = await prepare('chargeback-race')
+    await ledger.fulfillRenewal(receipt)
+    await ledger.createPurchase({ id: 'purchase-race', accountId: 'other', provider, amount, credits: 10 })
+    await ledger.fulfillPurchase({ orderId: 'purchase-race', paymentId: 'purchase-charge', provider, amount })
+    const outcomes = await Promise.all([order.id, 'purchase-race'].map(id => ledger.reportChargeback(id, 'shared-case')))
+    expect(outcomes.filter(item => item.status === 'missing')).toHaveLength(1)
+})
+
+it('matches missing-payload Stars refunds to the charge owner and books a replay only once', async () => {
+    const { order, receipt } = await prepare('missed')
+    time += 1000
+    const start = new Date(time)
+    await ledger.fulfillRenewal(receipt)
+    await ledger.reportStarsRefund('other', receipt.paymentId, 12)
+    await ledger.reportStarsRefund('missed', receipt.paymentId, 10)
+    await ledger.reportStarsRefund('missed', receipt.paymentId, 12, 'other-order')
+    expect(await ledger.pendingRefunds(order.id)).toEqual([])
+    await Promise.all([undefined, order.id].map(id => ledger.reportStarsRefund('missed', receipt.paymentId, 12, id)))
+    expect(await ledger.pendingRefunds(order.id)).toHaveLength(1)
+    expect(await ledger.periodRevenue(start, new Date(time + 1))).toEqual([{ currency: 'XTR', netMinorUnits: '0' }])
+})
+
+it('persists refund-first events across restarts without making credits or a term available', async () => {
+    time += 1000
+    const accountId = 'returned'
+    const { order, receipt } = await prepare(accountId)
+    await ledger.createPurchase({ id: 'returned-pack', accountId, provider, amount, credits: 10 })
+    await ledger.reportStarsRefund(accountId, receipt.paymentId, 12)
+    await ledger.reportStarsRefund(accountId, 'pack-charge', 12, 'returned-pack')
+    const restarted = new MongoBillingLedger(mongoose.connection, () => new Date(time))
+    expect(await restarted.fulfillRenewal(receipt)).toBe('refunded')
+    expect(await restarted.fulfillPurchase({ ...receipt, orderId: 'returned-pack', paymentId: 'pack-charge' })).toBe('refunded')
+    expect(await ledger.balance(accountId)).toBe(0)
+    expect((await ledger.latestSubscription(accountId))?.id).toBe('old')
+    expect(await ledger.pendingExcessPayments(accountId)).toEqual([])
+    expect(await ledger.pendingRefunds(order.id)).toEqual([])
+    expect(await ledger.periodRevenue(new Date(time), new Date(time + 1))).toEqual([{ currency: 'XTR', netMinorUnits: '0' }])
+})
+
+async function replaceClaim(accountId: string) {
+    const { order, receipt, quote } = await prepare(accountId)
+    await ledger.claimCheckout(order.id, accountId, provider, amount, 'first')
+    time += 3_600_000
+    expect(await ledger.recoverRenewalCheckout(accountId, 'old', provider, async () => true)).toBe('ready')
+    const next = await ledger.prepareRenewal(accountId, accountId + '-next', provider, quote)
+    expect(await ledger.pendingRenewal(order.id)).toBeUndefined()
+    expect(await ledger.pendingRenewal(order.id, true)).toEqual(order)
+    return [receipt, { ...receipt, orderId: next.id, paymentId: accountId + '-next-charge' }]
+}
+
+it('accepts a delayed payment and closes the unused replacement invoice', async () => {
+    const [old, next] = await replaceClaim('recovered')
+    expect(await ledger.fulfillRenewal(old)).toBe('fulfilled')
+    expect(await ledger.claimCheckout(next.orderId, 'recovered', provider, amount, 'other')).toBe(false)
+    expect(await ledger.fulfillRenewal(next)).toBe('mismatch')
+    expect((await ledger.latestSubscription('recovered'))?.id).toBe(old.orderId)
+})
+
+it('keeps one term and leases one refund for racing paid invoices, including timeout and replay', async () => {
+    const accountId = 'both'
+    const payments = await replaceClaim(accountId)
+    const start = new Date(time)
+    await ledger.claimCheckout(payments[1].orderId, accountId, provider, amount, 'second')
+    const outcomes = await Promise.all(payments.map(payment => ledger.fulfillRenewal(payment)))
+    expect(outcomes.slice().sort()).toEqual(['excess', 'fulfilled'])
+    const extra = payments[outcomes.indexOf('excess')]
+    const winner = payments[outcomes.indexOf('fulfilled')]
+    expect(await ledger.pendingExcessPayments(accountId)).toEqual([extra])
+    expect(await ledger.pendingExcessPayments('other')).toEqual([])
+    expect(await ledger.fulfillRenewal(extra)).toBe('excess')
+    expect(await ledger.claimExcessRefund(accountId, winner)).toBe(false)
+    const leases = await Promise.all(payments.map(() => ledger.claimExcessRefund(accountId, extra)))
+    expect(leases.sort()).toEqual([false, true])
+    time += 300_000
+    expect(await ledger.claimExcessRefund(accountId, extra)).toBe(true)
+    await ledger.reportStarsRefund(accountId, extra.paymentId, 12)
+    await ledger.reportStarsRefund(accountId, extra.paymentId, 12, extra.orderId)
+    expect(await ledger.pendingExcessPayments(accountId)).toEqual([])
+    expect(await ledger.fulfillRenewal(extra)).toBe('duplicate')
+    expect(await ledger.pendingRenewal(extra.orderId, true)).toBeUndefined()
+    expect((await ledger.latestSubscription(accountId))?.id).toBe(winner.orderId)
+    expect(await ledger.periodRevenue(start, new Date(time + 1))).toEqual([{ currency: 'XTR', netMinorUnits: '12' }])
+})

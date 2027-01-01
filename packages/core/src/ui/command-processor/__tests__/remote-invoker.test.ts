@@ -86,6 +86,47 @@ describe('RemoteCmdInvoker', () => {
         }
     })
 
+    it('isolates concurrent interrupted sessions and retries only before their own checkpoint', async () => {
+        const aggregator = new ManifestAggregator()
+        for (const id of ['a', 'b']) aggregator.attach(fakeManifest(id, 'echo'))
+        const attempts = new Map<string, string[]>()
+        const invoke: ICmdNodeClient['invoke'] = async (nodeId, start) => {
+            const sessionId = start.sessionId
+            const nodes = attempts.get(sessionId) ?? []
+            nodes.push(nodeId)
+            attempts.set(sessionId, nodes)
+            return {
+                sessionId, send: async () => {}, cancel: async () => {},
+                async *events() {
+                    await new Promise(resolve => setImmediate(resolve))
+                    if (nodes.length === 2) yield { seq: 1, done: { finalMessage: sessionId } }
+                    else if (sessionId.startsWith('paid-')) yield { seq: 0, billingCheckpoint: {} }
+                },
+            }
+        }
+        const invoker = new RemoteCmdInvoker({
+            aggregator, client: { invoke }, createDashboard: fakeDashboard, isRetryable: () => true,
+        })
+        await Promise.all(Array.from({ length: 48 }, async (_, index) => {
+            const paid = index % 2 === 0
+            const sessionId = (paid ? 'paid-' : 'retry-') + index
+            const billableCheckpoint = jest.fn(async () => {})
+            const result = await invoker.invoke({
+                command: 'echo', args: { sessionId }, userId: 'account:' + index,
+                uiHandle: { ctx: {}, uiImpl: {} as any }, billableCheckpoint,
+            })
+            expect(billableCheckpoint).toHaveBeenCalledTimes(paid ? 1 : 0)
+            expect(result.success).toBe(!paid)
+            const nodes = attempts.get(sessionId)!
+            if (paid) expect(nodes).toHaveLength(1)
+            else {
+                expect(nodes.slice().sort()).toEqual(['a', 'b'])
+                expect(result.markup?.text).toBe(sessionId)
+            }
+        }))
+        expect(attempts.size).toBe(48)
+    })
+
     it('passes a hub-generated session seed only to the selected compatible node', async () => {
         const aggregator = new ManifestAggregator()
         const manifest = fakeManifest('seeded', 'echo')

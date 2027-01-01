@@ -1,4 +1,4 @@
-import type { BillingSettlement, CreditGrant, SubscriptionTerm, ConfirmedRefund, CreditPurchase, RunPrice, BillingPlan, SubscriptionPayment, PaymentAmount, CreditPromo } from '@cmd-hub/common'
+import type { BillingSettlement, CreditGrant, SubscriptionTerm, ConfirmedPayment, ConfirmedRefund, CreditPurchase, RunPrice, BillingPlan, SubscriptionPayment, PaymentAmount, CreditPromo } from '@cmd-hub/common'
 import type { Connection, mongo } from 'mongoose'
 import { adminTransaction } from '../../admin-transaction'
 
@@ -36,6 +36,7 @@ export interface PurchaseRecord extends CreditPurchase {
 }
 
 export interface RenewalRecord {
+    chargebackReference?: string
     verifiedRefundUnits?: number
     reviewedRefundUnits?: number
     refundKind?: 'refund' | 'chargeback'
@@ -44,6 +45,9 @@ export interface RenewalRecord {
     order: SubscriptionPayment
     priorTermId: string
     paidAt?: Date
+    excessAt?: Date
+    excessRefundedAt?: Date
+    refundClaimedAt?: Date
     cancelledAt?: Date
     plan: BillingPlan
     paymentId?: string
@@ -75,6 +79,7 @@ export class BillingStore {
     readonly grants: mongo.Collection<GrantRecord>
     readonly purchases: mongo.Collection<PurchaseRecord>
     readonly paymentRefunds: mongo.Collection<ConfirmedRefund & { _id: string; at: Date }>
+    readonly unmatchedStarsRefunds: mongo.Collection<{ _id: string; at: Date }>
     readonly paymentIds: mongo.Collection<{ _id: string; orderId: string }>
     readonly commandPrices: mongo.Collection<RunPrice & { _id: string }>
     readonly promos: mongo.Collection<{ _id: string; promo: CreditPromo; used: number; held: number }>
@@ -98,6 +103,7 @@ export class BillingStore {
         this.grants = db.collection<GrantRecord>('billing_credit_grants')
         this.purchases = db.collection<PurchaseRecord>('billing_purchases')
         this.paymentRefunds = db.collection('billing_verified_refunds')
+        this.unmatchedStarsRefunds = db.collection('billing_unmatched_stars_refunds')
         this.paymentIds = db.collection('billing_payment_ids')
         this.commandPrices = db.collection('billing_prices')
         this.promos = db.collection('billing_promos')
@@ -118,6 +124,11 @@ export class BillingStore {
             this.reservations.createIndex({ settlement: 1, settledAt: 1 }),
             this.subscriptions.createIndex({ 'term.accountId': 1, 'term.expiresAt': 1 }),
             this.completions.createIndex({ command: 1, at: 1, accountId: 1 }),
+            this.renewals.createIndex({ excessAt: 1 }, { sparse: true }),
+            this.renewals.createIndex({ 'order.accountId': 1, priorTermId: 1 }),
+            this.renewals.createIndex({ 'order.provider': 1, chargebackReference: 1 }, {
+                unique: true, partialFilterExpression: { chargebackReference: { $exists: true } },
+            }),
             this.plans.createIndex({ id: 1, version: -1 }),
             this.purchases.createIndex({ provider: 1, confirmation: 1, createdAt: 1 }),
             this.purchases.createIndex({ provider: 1, chargebackReference: 1 }, {
@@ -128,6 +139,28 @@ export class BillingStore {
 
     key(accountId: string, id: string): string {
         return JSON.stringify([accountId, id])
+    }
+
+    starsRefundKey(accountId: string, paymentId: string, units: number, orderId?: string): string {
+        return JSON.stringify([accountId, paymentId, units, orderId])
+    }
+
+    /** Serialize both event orders on the payer's account. Never expose a grant
+     * or term for a payment that Telegram has already returned. */
+    async claimPayment(accountId: string, payment: ConfirmedPayment, session: mongo.ClientSession) {
+        const { provider, paymentId, amount, orderId } = payment
+        const _id = this.key(provider, paymentId)
+        if (await this.paymentIds.findOne({ _id }, { session })) throw new DuplicatePaymentError()
+        try {
+            await this.paymentIds.insertOne({ _id, orderId }, { session })
+        } catch (error) {
+            if ((error as { code?: number }).code === 11000) throw new DuplicatePaymentError()
+            throw error
+        }
+        if (provider !== 'telegram-stars' || amount.currency !== 'XTR') return 'paid'
+        const keys = [orderId, undefined].map(id => this.starsRefundKey(accountId, paymentId, amount.units, id))
+        const pending = await this.unmatchedStarsRefunds.deleteMany({ _id: { $in: keys } }, { session })
+        return pending.deletedCount ? 'refunded' : 'paid'
     }
 
     async transaction<T>(accountId: string, run: (session: mongo.ClientSession) => Promise<T>): Promise<T> {

@@ -39,7 +39,11 @@ export class BillingReports {
                     coll: this.store.renewals.collectionName,
                     pipeline: [
                         { $match: { paymentId: { $exists: true } } },
-                        { $project: { currency: '$order.amount.currency', purchaseCount: { $literal: 1 }, purchased: '$order.amount.units' } },
+                        { $project: {
+                            currency: '$order.amount.currency', purchaseCount: { $literal: 1 }, purchased: '$order.amount.units',
+                            refundCount: { $cond: ['$excessRefundedAt', 1, 0] },
+                            refunded: { $cond: ['$excessRefundedAt', '$order.amount.units', 0] },
+                        } },
                     ],
                 } },
                 { $unionWith: {

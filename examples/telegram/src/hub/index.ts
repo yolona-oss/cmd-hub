@@ -20,6 +20,7 @@ async function main() {
             botToken: settings.telegramBotToken,
             botName: 'Разбор продаж',
             starsPackages: settings.starsPackages,
+            starsExcessPaymentMode: settings.starsExcessPaymentMode,
             welcomeBanner: settings.welcomeBanner,
             draftFields,
         },

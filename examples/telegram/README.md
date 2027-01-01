@@ -74,6 +74,8 @@ The input file is a UTF-8 CSV with the columns `period,channel,category,orders,r
 
 To try checkout in the Telegram test environment, enable `telegramTestEnvironment`, enter the test bot token, and add a package such as `"starsPackages": {"report": {"stars": 5, "credits": 10}}`. Open `/credits` in the chat. The sample config leaves the store empty. [Telegram test environment instructions](https://core.telegram.org/bots/webapps#using-bots-in-the-test-environment)
 
+If a customer pays both a delayed Stars renewal and its replacement, the first confirmed payment secures one term. The bot automatically requests a refund of the extra charge. Set `starsExcessPaymentMode` to `review` in `config.json` for manual handling. A master can check `/admin_refunds` in a private chat, verify the charge and payer with Telegram and refund through the provider. The extra charge stays visible until Telegram confirms the refund.
+
 ## Staging checks
 
 ```fish

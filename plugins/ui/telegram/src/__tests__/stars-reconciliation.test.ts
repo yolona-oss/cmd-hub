@@ -64,3 +64,17 @@ it('blocks checkout replacement when an older history page contains the renewal'
     await expect(verifyUnpaidRenewal('order', ledger, jest.fn(), page)).resolves.toBe(false)
     expect(page).toHaveBeenCalledTimes(2)
 })
+
+it('matches outgoing whole Stars invoice refunds even without the original invoice payload', async () => {
+    const reportStarsRefund = jest.fn()
+    const ledger = { reportStarsRefund } as unknown as BillingLedger
+    const receiver = { type: 'user', transaction_type: 'invoice_payment', user: { id: 21 } }
+    const refund = { id: 'charge', amount: -12, receiver }
+    await reconcileStarsPage(ledger, { transactions: [
+        refund, { ...refund, receiver: { ...receiver, user: { id: 22 } } },
+        { ...refund, receiver: { ...receiver, transaction_type: 'gift_purchase' } },
+        { ...refund, nanostar_amount: 1 }, { ...refund, source: receiver },
+        { ...refund, amount: 12, receiver: { ...receiver, invoice_payload: 'order' } },
+    ] }, async id => id === '21' ? { accountId: 'owner' } : undefined)
+    expect(reportStarsRefund.mock.calls).toEqual([['owner', 'charge', 12, undefined], ['owner', 'charge', 12, 'order']])
+})

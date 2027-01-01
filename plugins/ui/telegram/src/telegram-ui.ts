@@ -200,6 +200,7 @@ export class TelegramUI extends BaseUI<TgContext> {
         botName: z.string().min(1).default('CmdHub'),
         welcomeBanner: TelegramWelcomeBannerSchema.optional(),
         billingBatchMode: z.enum(['full', 'partial']).default('full'),
+        starsExcessPaymentMode: z.enum(['automatic', 'review']).default('automatic'),
         starsReconcileIntervalMs: z.number().int().min(0).max(86_400_000)
             .refine(interval => interval === 0 || interval >= 30_000).default(60_000),
         starsPackages: z.record(z.string().regex(/^[A-Za-z0-9_-]{1,36}$/), z.object({ stars: z.number().int().positive().safe(), credits: z.number().int().positive().safe() })).default({}),
@@ -641,7 +642,7 @@ export class TelegramUI extends BaseUI<TgContext> {
     private async setup() {
         if (this.billingLedger) {
             setupTelegramBilling(this.bot, this.billingLedger, this.tgConfig?.starsPackages ?? {},
-                telegramId => this.resolveBillingAccount(telegramId))
+                telegramId => this.resolveBillingAccount(telegramId), this.tgConfig?.starsExcessPaymentMode)
         }
         await this.setupAuth()
 
@@ -789,6 +790,7 @@ export class TelegramUI extends BaseUI<TgContext> {
         if (interval && this.billingLedger && this.systemConfigRepo) {
             this.stopStarsReconciliation = startStarsReconciliation(
                 this.bot, this.billingLedger, this.systemConfigRepo, telegramId => this.resolveBillingAccount(telegramId), interval,
+                this.tgConfig?.starsExcessPaymentMode,
             )
         }
     }

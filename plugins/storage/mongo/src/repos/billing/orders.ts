@@ -178,17 +178,18 @@ export class PaymentOrders {
                 const current = await this.store.purchases.findOne({ _id: purchase._id }, { session })
                 if (!current || current.cancelledAt || (current.paymentReference && current.paymentReference !== payment.paymentId)) return 'mismatch'
                 if (current.confirmation) return current.confirmation.paymentId === payment.paymentId ? 'duplicate' : 'mismatch'
-                const key = this.store.key(payment.provider, payment.paymentId)
-                if (await this.store.paymentIds.findOne({ _id: key }, { session })) return 'mismatch'
-                try {
-                    await this.store.paymentIds.insertOne({ _id: key, orderId: purchase.id }, { session })
-                } catch (error) {
-                    if ((error as { code?: number }).code === 11000) throw new DuplicatePaymentError()
-                    throw error
-                }
-                const id = purchase.id
-                const accountId = purchase.accountId
+                const { id, accountId } = purchase
                 const createdAt = this.store.now()
+                const confirmation = { paymentId: payment.paymentId, at: createdAt }
+                if (await this.store.claimPayment(accountId, payment, session) === 'refunded') {
+                    await this.store.purchases.updateOne({ _id: id }, { $set: {
+                        confirmation, refundedAt: createdAt, refundReportedAt: createdAt, refundKind: 'refund',
+                    } }, { session })
+                    if (purchase.promoCode) {
+                        await this.store.promos.updateOne({ _id: purchase.promoCode }, { $inc: { held: -1 } }, { session })
+                    }
+                    return 'refunded'
+                }
                 await this.store.grants.insertOne({
                     _id: JSON.stringify([accountId, 'purchase', id]), id, accountId,
                     credits: purchase.credits, remaining: purchase.credits, createdAt,
@@ -198,7 +199,7 @@ export class PaymentOrders {
                 }
                 await this.store.purchases.updateOne(
                     { _id: purchase._id },
-                    { $set: { confirmation: { paymentId: payment.paymentId, at: createdAt } } },
+                    { $set: { confirmation } },
                     { session },
                 )
                 return 'fulfilled'

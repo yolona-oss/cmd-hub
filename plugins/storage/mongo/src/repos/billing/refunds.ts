@@ -9,6 +9,50 @@ export class Refunds {
         return this.reverseCredit(accountId, this.store.key(accountId, grantId), approveUsed ? 'approve' : 'auto-unused')
     }
 
+    async pendingExcessPayments(accountId?: string): Promise<ConfirmedPayment[]> {
+        const rows = await this.store.renewals.find({
+            excessAt: { $exists: true }, excessRefundedAt: { $exists: false },
+            ...(accountId !== undefined && { 'order.accountId': accountId }),
+        }).sort({ excessAt: 1 }).limit(20).toArray()
+        return rows.map(({ order, paymentId }) => ({
+            orderId: order.id, provider: order.provider, paymentId: paymentId!, amount: order.amount,
+        }))
+    }
+
+    async claimExcessRefund(accountId: string, payment: ConfirmedPayment): Promise<boolean> {
+        if (payment.provider !== 'telegram-stars' || payment.amount.currency !== 'XTR') return false
+        const now = this.store.now()
+        const result = await this.store.renewals.updateOne({
+            _id: payment.orderId, paymentId: payment.paymentId, 'order.accountId': accountId,
+            'order.provider': 'telegram-stars', 'order.amount.currency': 'XTR', 'order.amount.units': payment.amount.units,
+            excessAt: { $exists: true }, excessRefundedAt: { $exists: false },
+            $or: [{ refundClaimedAt: { $exists: false } }, { refundClaimedAt: { $lte: new Date(now.getTime() - 300_000) } }],
+        }, { $set: { refundClaimedAt: now } })
+        return result.modifiedCount === 1
+    }
+
+    async reportStarsRefund(accountId: string, paymentId: string, units: number, orderId?: string): Promise<void> {
+        if (!accountId || !paymentId || !Number.isSafeInteger(units) || units < 1) return
+        const provider = 'telegram-stars'
+        await this.store.transaction(accountId, session => adminTransaction.run(session, async () => {
+            const link = await this.store.paymentIds.findOne({ _id: this.store.key(provider, paymentId) }, { session })
+            if (!link) {
+                const _id = this.store.starsRefundKey(accountId, paymentId, units, orderId)
+                await this.store.unmatchedStarsRefunds.updateOne({ _id }, { $setOnInsert: { at: this.store.now() } }, { upsert: true, session })
+                return
+            }
+            if (orderId !== undefined && link.orderId !== orderId) return
+            const _id = link.orderId
+            const purchase = await this.store.purchases.findOne({ _id, accountId, 'confirmation.paymentId': paymentId }, { session })
+            if (purchase?.refundReportedAt) return
+            if (!purchase) {
+                const renewal = await this.store.renewals.findOne({ _id, 'order.accountId': accountId, paymentId }, { session })
+                if (!renewal || renewal.excessRefundedAt || renewal.verifiedRefundUnits === units) return
+            }
+            await this.reportRefund({ orderId: _id, provider, paymentId, amount: { units, currency: 'XTR' } })
+        }))
+    }
+
     async pendingRefunds(orderId?: string): ReturnType<BillingLedger['pendingRefunds']> {
         const orders = await this.store.purchases.find({
             ...(orderId && { _id: orderId }),
@@ -39,18 +83,31 @@ export class Refunds {
 
     private async reportRenewalRefund(
         payment: ConfirmedPayment, refund?: ConfirmedRefund, kind: 'refund' | 'chargeback' = 'refund',
+        chargebackReference?: string,
     ): Promise<CreditReversal> {
         if (!payment.paymentId) return { status: 'missing' }
         const filter = {
             _id: payment.orderId, paymentId: payment.paymentId, 'order.provider': payment.provider,
             'order.amount.currency': payment.amount.currency, 'order.amount.units': payment.amount.units,
         }
-        const renewal = await this.store.renewals.findOne(filter)
+        const renewal = await this.store.renewals.findOne(filter, { session: adminTransaction.getStore() })
         if (!renewal) return { status: 'missing' }
         return this.store.transaction(renewal.order.accountId, async session => {
             const current = await this.store.renewals.findOne(filter, { session })
             if (!current) return { status: 'missing' }
+            if (current.excessAt) {
+                if (refund && refund.amount.units !== payment.amount.units) return { status: 'missing' }
+                if (!current.excessRefundedAt) {
+                    await this.store.renewals.updateOne(filter, { $set: {
+                        excessRefundedAt: this.store.now(), refundKind: kind, ...(chargebackReference && { chargebackReference }),
+                    } }, { session })
+                } else if (chargebackReference && current.chargebackReference !== chargebackReference) return { status: 'missing' }
+                return { status: 'reversed', credits: 0 }
+            }
             const total = current.verifiedRefundUnits ?? 0
+            if (chargebackReference && total && current.chargebackReference !== chargebackReference) {
+                return { status: 'missing' }
+            }
             // A full-payment notification has no separate refund ID. Keep its key
             // distinct from provider-issued refund IDs and book only the remainder.
             const _id = refund ? this.store.key(payment.provider, refund.refundId)
@@ -69,7 +126,9 @@ export class Refunds {
             await this.store.paymentRefunds.insertOne({
                 _id, refundId: refund?.refundId ?? payment.paymentId, amount, payment, at: this.store.now(),
             }, { session })
-            await this.store.renewals.updateOne(filter, { $set: { verifiedRefundUnits: next, refundKind: kind } }, { session })
+            await this.store.renewals.updateOne(filter, { $set: {
+                verifiedRefundUnits: next, refundKind: kind, ...(chargebackReference && { chargebackReference }),
+            } }, { session })
             return { status: 'review' }
         })
     }
@@ -163,13 +222,35 @@ export class Refunds {
     /** Records a full chargeback that a master has verified in the provider's dispute records. */
     async reportChargeback(orderId: string, providerReference: string): Promise<CreditReversal> {
         if (!/^[a-zA-Z0-9._:/-]{1,120}$/.test(providerReference)) return { status: 'missing' }
-        const purchase = await this.store.purchases.findOne({ _id: orderId }, { session: adminTransaction.getStore() })
-        if (!purchase?.confirmation) return { status: 'missing' }
-        const recorded = await this.store.transaction(purchase.accountId, async session => {
+        const session = adminTransaction.getStore()
+        const purchase = await this.store.purchases.findOne({ _id: orderId }, { session })
+        const renewal = purchase ? null : await this.store.renewals.findOne({ _id: orderId }, { session })
+        const provider = purchase?.provider ?? renewal?.order.provider
+        if (!provider || (!purchase?.confirmation && !renewal?.paymentId)) return { status: 'missing' }
+
+        // Lock the case before the account so two orders in different collections
+        // cannot both use it. Join the master's audit transaction when present.
+        const caseKey = JSON.stringify(['chargeback', provider, providerReference])
+        return this.store.transaction(caseKey, tx => adminTransaction.run(tx, async (): Promise<CreditReversal> => {
+            const other = { _id: { $ne: orderId }, chargebackReference: providerReference }
+            if (await this.store.purchases.findOne({ ...other, provider }, { session: tx }) ||
+                await this.store.renewals.findOne({ ...other, 'order.provider': provider }, { session: tx })) {
+                return { status: 'missing' }
+            }
+            if (renewal?.paymentId) {
+                return this.reportRenewalRefund({
+                    provider, orderId, paymentId: renewal.paymentId, amount: renewal.order.amount,
+                }, undefined, 'chargeback', providerReference)
+            }
+            return this.reportPurchaseChargeback(orderId, purchase!.accountId, providerReference)
+        }))
+    }
+
+    private async reportPurchaseChargeback(orderId: string, accountId: string, providerReference: string): Promise<CreditReversal> {
+        const recorded = await this.store.transaction(accountId, async session => {
             const current = await this.store.purchases.findOne({ _id: orderId }, { session })
             if (!current?.confirmation || current.verifiedRefundUnits || current.refundedAt && !current.chargebackReference) return false
             if (current.refundReportedAt) return current.chargebackReference === providerReference
-            if (await this.store.purchases.findOne({ provider: current.provider, chargebackReference: providerReference }, { session })) return false
             await this.store.purchases.updateOne({ _id: orderId }, { $set: {
                 refundReportedAt: this.store.now(), refundKind: 'chargeback', chargebackReference: providerReference,
             } }, { session })
@@ -182,10 +263,11 @@ export class Refunds {
         const order = await this.store.purchases.findOne({
             _id: confirmation.orderId, provider: confirmation.provider, 'confirmation.paymentId': confirmation.paymentId,
             'amount.currency': confirmation.amount.currency, 'amount.units': confirmation.amount.units,
-        })
+        }, { session: adminTransaction.getStore() })
         if (!order) return this.reportRenewalRefund(confirmation, undefined, kind)
         await this.store.purchases.updateOne(
             { _id: order._id, refundReportedAt: { $exists: false } }, { $set: { refundReportedAt: this.store.now(), refundKind: kind } },
+            { session: adminTransaction.getStore() },
         )
         return this.reversePurchase(order.id, this.store.refundMode)
     }

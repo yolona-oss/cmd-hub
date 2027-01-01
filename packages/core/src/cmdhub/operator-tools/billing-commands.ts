@@ -96,7 +96,15 @@ export function registerBillingCommands({ dispatcher, authorized, deps, stage }:
         command: { command: 'admin_refunds', description: 'Read refunds awaiting review' },
         invokable: async (_args, ctx, ui) => {
             if (!await authorized(ctx, ui.ContextType())) return
+            if (ui.ContextType() === 'telegram' && (ctx as { chat?: { type?: string } }).chat?.type !== 'private') return
             const cases = await deps().ledger?.pendingRefunds() ?? []
+            const extra = await deps().ledger?.pendingExcessPayments?.() ?? []
+            for (let i = 0; i < extra.length; i += 8) {
+                await ctx.reply(extra.slice(i, i + 8).map(item =>
+                    `${item.orderId} · extra renewal payment awaiting provider refund · ${item.amount.units} XTR · ${item.paymentId}`,
+                ).join('\n'))
+            }
+            if (!cases.length && extra.length) return
             await ctx.reply(cases.slice(0, 20).map(item =>
                 `${item.orderId} · ${item.renewal ? 'renewal ' : ''}${item.partial ? 'partial refund' : item.kind} · ${item.provider} · ${item.amount.units} ${item.amount.currency}`,
             ).join('\n') || 'No refunds awaiting review.')
