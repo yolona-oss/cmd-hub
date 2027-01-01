@@ -83,7 +83,28 @@ pnpm --filter @cmd-hub/telegram-example run smoke
 pnpm --filter @cmd-hub/telegram-example run smoke --suite all
 ```
 
-The default check launches the same catalog and node commands as the live application. It runs the starter commands and checks session persistence, the sales review, a simulated payment, and a paid CSV export. Use `--suite basic`, `--suite telegram-workflows`, `--suite billing-and-credits`, or `--suite node-federation` for focused regressions. Smoke uses temporary MongoDB and local ports. Telegram credentials are only needed for the live walkthrough.
+The default check launches the same catalog and node commands as the live application. It runs the starter commands and checks session persistence, the sales review, a simulated payment, and a paid CSV export. Use `--suite basic`, `--suite telegram-workflows`, `--suite telegram-release`, `--suite billing-and-credits`, or `--suite node-federation` for focused regressions. Smoke uses temporary MongoDB and local ports. Telegram credentials are only needed for the live walkthrough.
+
+### Local Telegram release checklist
+
+Run these checks from the repository root. They use simulated Telegram updates, temporary MongoDB databases and a local gRPC node. They do not start a live bot or require Telegram credentials.
+
+```fish
+pnpm --filter @cmd-hub/telegram-example... run build
+pnpm --filter @cmd-hub/ui-telegram exec jest --runInBand src/__tests__/guided-flow.test.ts src/__tests__/guided-flow-integration.test.ts
+pnpm --filter @cmd-hub/storage-mongo exec jest --runInBand src/__tests__/guided-storage.test.ts
+pnpm --filter @cmd-hub/telegram-example run smoke --suite telegram-workflows
+pnpm --filter @cmd-hub/telegram-example run smoke --suite telegram-release
+```
+
+- [ ] In English and Russian, check the generated document form, attachment label, Run action and cleanup. The local node reads the 18-byte GridFS fixture.
+- [ ] In both languages, discard a batch edit, correct the missing answer and submit twice. Expect each command to execute once, one summary, a saved preset and the original draft.
+- [ ] Restore a draft in a fresh flow and reopen storage after disconnect. Only allowlisted fields should return to the same account and bot.
+- [ ] Check typed greetings for Ada and Анна. Each tester's concurrent counter must save three steps independently.
+- [ ] As master, inspect both availability pages and an out-of-range request. Each of the ten fixture commands should appear once across the first two pages. Page 999 should return page one.
+- [ ] As a regular tester, request page two and attempt an administrative ban. Expect no report, confirmation code or account change.
+
+See the [local results and live testing limits](../../docs/telegram-workflows-report.md#local-release-verification).
 
 ## Operator payouts
 
