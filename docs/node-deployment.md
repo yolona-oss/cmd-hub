@@ -178,6 +178,12 @@ npx cmd-hub node-list   --storage-config '{"url":"mongodb://127.0.0.1:27017/cmd-
 npx cmd-hub node-approve <nodeId> --storage-config '{"url":"mongodb://127.0.0.1:27017/cmd-hub"}'
 ```
 
+## Rolling out advisory validation
+
+Upgrade nodes first. Check the registered manifest for `cmd-hub.invocation.preflight.v1` before enabling a hub caller. The optional `Preflight` RPC uses the same hub authorization as `Invoke`. For rollback, register a node version that omits the capability. Hubs should skip the check when the capability or client method is absent. A stale advertisement can also produce an unsupported response (`undefined`).
+
+Keep custom leaf validators fast, synchronous and free of side effects. Review may run them repeatedly. The client deadline defaults to one second. Cancellation stops the caller waiting but cannot interrupt synchronous JavaScript already running on the node. Submission still performs normal invocation validation, including file checks.
+
 ## Tearing a node down
 
 ```bash

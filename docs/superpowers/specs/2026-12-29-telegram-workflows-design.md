@@ -7,7 +7,15 @@
 - A pasted link opens one form or presents a picker. A batch review lets users fill missing inputs for each tool before agreeing to sequential submission. Generated list fields can opt into a multi-select prompt with a JSON array wire value.
 - MongoDB-backed drafts, per-account history and presets, Again and Resend actions, active job panels, profile language selection, and configurable native reply keyboards are implemented. The history and draft value policy uses an explicit argument allowlist.
 - Telegram and Web consume the same role-filtered command menu. Configurable labels and sections come from the hub catalog. Generated Telegram forms stage documents in GridFS. The hub resolves scoped references and sends documents to compatible node executors on Invoke.
-- Billing quotes, balances, and top-up continuation depend on Billing and Credits. Federation menus and their actions depend on Administration and Operator Tools. Preflight node dry runs and live Telegram client verification remain open. The [implementation report](../../telegram-workflows-report.md) records the release scope and verification.
+- Billing quotes, balances, and top-up continuation depend on Billing and Credits. Federation menus and their actions depend on Administration and Operator Tools. Telegram Review integration with node preflight and live client verification remain open. The [implementation report](../../telegram-workflows-report.md) records the release scope and verification.
+
+## Node preflight progress (2027-01-01)
+
+The optional [node RPC](../../../packages/transport/src/grpc/protos/cmd_node.proto) accepts a command name and flat string arguments. It checks supplied leaves with the same validators as Invoke. An empty `invalidPaths` list means those checks passed. Missing values and document contents remain outside this check. Rejected fields use bare one-shot paths or service paths under `args/` and `intercom/`. The response omits raw values and validator messages.
+
+Local gRPC tests verified both command types, authorization, sanitized errors, unsupported peers, timeouts and cancellation. The [node test](../../../packages/node/src/runtime/__tests__/validate-args.test.ts) also verifies that the executor never creates a service or runs a command. Follow the [node rollout guide](../../node-deployment.md#rolling-out-advisory-validation) before enabling callers.
+
+The next PR connects Telegram Review after access and provider checks. It must handle stale replies, localize field feedback and continue review when validation is unavailable.
 
 ## Interaction study
 

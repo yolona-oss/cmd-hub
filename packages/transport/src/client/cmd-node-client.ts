@@ -1,4 +1,11 @@
-import type { InvokeClient, InvokeServer, InvokeStart } from '../grpc/generated/cmd_node'
+import type { InvokeClient, InvokeServer, InvokeStart, PreflightRequest, PreflightResponse } from '../grpc/generated/cmd_node'
+
+export const NODE_PREFLIGHT_CAPABILITY = 'cmd-hub.invocation.preflight.v1'
+
+export interface PreflightOptions {
+    timeoutMs?: number
+    signal?: AbortSignal
+}
 
 export interface InvocationHandle {
     readonly sessionId: string
@@ -13,6 +20,9 @@ export interface InvocationHandle {
 }
 
 export interface ICmdNodeClient {
+    /** Call only for nodes advertising NODE_PREFLIGHT_CAPABILITY.
+     *  An unsupported peer returns undefined. Transport failures reject. */
+    preflight?(nodeId: string, request: PreflightRequest, options?: PreflightOptions): Promise<PreflightResponse | undefined>
     invoke(nodeId: string, start: InvokeStart): Promise<InvocationHandle>
     /** Signal a node to reload a ConfigRegistry module from persistent
      *  storage. Optional: implementations may return a rejected promise
