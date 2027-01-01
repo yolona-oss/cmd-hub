@@ -82,6 +82,11 @@ export async function migrateTelegramIdentity(options: MigrationOptions = {}) {
             ? await AccountModuleModel.find({ account_id: { $in: accountIds } }).select('_id session_ids').lean()
             : []
         const moduleIds = modules.map(module => module._id)
+        if (moduleIds.length && await AccountModel.exists({
+            _id: { $nin: accountIds }, module_ids: { $in: moduleIds },
+        })) {
+            issues.push(`Manager ${id} shares service modules with a different account`)
+        }
         const sessions = [...new Set(modules.flatMap(module => module.session_ids.map(session => session.toHexString())))]
         if (sessions.length && await AccountModuleModel.exists({
             _id: { $nin: moduleIds }, session_ids: { $in: sessions },

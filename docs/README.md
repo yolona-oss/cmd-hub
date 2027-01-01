@@ -5,6 +5,7 @@ Operator-facing documentation for the cmd-hub federation framework.
 ## Quick links
 
 - **[Identity and Access design](./superpowers/specs/2026-12-29-identity-and-access-design.md)** — account migration, Telegram web login, and command catalog setup.
+- **[Identity migration and rollback](./identity-migration.md)** — rehearse the v1 restore, classify accounts, verify the upgrade and recover after a failed cutover.
 - **[Telegram guided flows](./telegram-flows.md)** — configure custom screens, buttons, typed answers, and command launches.
 - **[Telegram Workflows implementation report](./telegram-workflows-report.md)** — comparison with the previous Telegram interface, verification, and remaining scope.
 - **[CLI reference](./cli.md)** — every `cmd-hub` subcommand (`ca-init`, `node-add`, `node-list`, `node-approve`, `node-remove`) with security notes.
