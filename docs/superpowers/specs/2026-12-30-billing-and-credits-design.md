@@ -123,3 +123,7 @@ A new Stars renewal confirmation can replace an interrupted checkout after one h
 Repeated delivery of the same Stars pre-checkout query preserves the original claim time. If the plan changes before checkout begins, the customer can confirm a fresh quote. MongoDB retires the obsolete invoice and inserts the replacement in one transaction. This requires a new order ID and an old Stars order with no checkout claim, payment reference or recorded payment. An unchanged quote reuses the pending order. MongoDB regression tests cover price consent, duplicate delivery at the one-hour boundary and a checkout racing replacement.
 
 Operational limits remain. A full history scan has a 15-second deadline. For a very large history or a payment reported only after replacement, use `/paysupport` to reconcile with the provider before another payment. Previously missed refunds require provider reconciliation. The change does not rewrite closed statements or backfill provider events. Keep older hub writers stopped after recording a revocation because they cannot interpret the new field.
+
+## Renewal disputes, 2027-01-01
+
+The confirmed master operation `chargeback-report` accepts a fulfilled subscription renewal. A provider case can belong to only one purchase or renewal. A verified full dispute reduces period revenue once and enters the renewal review queue. Master approval revokes the affected term. Existing partial refunds still require separate reconciliation. The MongoDB renewal and ledger suites passed, including concurrent claims to one case.

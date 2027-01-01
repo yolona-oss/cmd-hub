@@ -185,3 +185,29 @@ it('quotes the same rollover allowance that reservations consume', async () => {
             .toBe(item.covered ? 'reserved' : 'credits-disabled')
     }
 })
+
+it('records a renewal chargeback once, preserves the case and revokes only after review', async () => {
+    time += 1000
+    const start = new Date(time)
+    const { order, receipt } = await prepare('dispute')
+    expect(await ledger.reportChargeback(order.id, 'case-1')).toEqual({ status: 'missing' })
+    await ledger.fulfillRenewal(receipt)
+    expect(await ledger.reportChargeback(order.id, 'case-1')).toEqual({ status: 'review' })
+    expect(await ledger.reportChargeback(order.id, 'case-1')).toEqual({ status: 'review' })
+    expect(await ledger.reportChargeback(order.id, 'case-2')).toEqual({ status: 'missing' })
+    expect(await ledger.reportRefund(receipt)).toEqual({ status: 'review' })
+    expect(await ledger.pendingRefunds(order.id)).toMatchObject([{ kind: 'chargeback', renewal: true, amount }])
+    expect((await ledger.latestSubscription('dispute'))?.id).toBe(order.id)
+    expect(await ledger.periodRevenue(start, new Date(time + 1))).toEqual([{ currency: 'XTR', netMinorUnits: '0' }])
+    expect(await ledger.approveReportedRefund(order.id, 12)).toMatchObject({ renewal: 'revoked' })
+    expect(await ledger.reportChargeback(order.id, 'case-1')).toMatchObject({ renewal: 'revoked' })
+})
+
+it('serializes competing chargeback claims across purchases and renewals', async () => {
+    const { order, receipt } = await prepare('chargeback-race')
+    await ledger.fulfillRenewal(receipt)
+    await ledger.createPurchase({ id: 'purchase-race', accountId: 'other', provider, amount, credits: 10 })
+    await ledger.fulfillPurchase({ orderId: 'purchase-race', paymentId: 'purchase-charge', provider, amount })
+    const outcomes = await Promise.all([order.id, 'purchase-race'].map(id => ledger.reportChargeback(id, 'shared-case')))
+    expect(outcomes.filter(item => item.status === 'missing')).toHaveLength(1)
+})

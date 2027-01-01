@@ -36,6 +36,7 @@ export interface PurchaseRecord extends CreditPurchase {
 }
 
 export interface RenewalRecord {
+    chargebackReference?: string
     verifiedRefundUnits?: number
     reviewedRefundUnits?: number
     refundKind?: 'refund' | 'chargeback'
@@ -118,6 +119,9 @@ export class BillingStore {
             this.reservations.createIndex({ settlement: 1, settledAt: 1 }),
             this.subscriptions.createIndex({ 'term.accountId': 1, 'term.expiresAt': 1 }),
             this.completions.createIndex({ command: 1, at: 1, accountId: 1 }),
+            this.renewals.createIndex({ 'order.provider': 1, chargebackReference: 1 }, {
+                unique: true, partialFilterExpression: { chargebackReference: { $exists: true } },
+            }),
             this.plans.createIndex({ id: 1, version: -1 }),
             this.purchases.createIndex({ provider: 1, confirmation: 1, createdAt: 1 }),
             this.purchases.createIndex({ provider: 1, chargebackReference: 1 }, {
