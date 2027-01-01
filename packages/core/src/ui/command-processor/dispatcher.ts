@@ -1,3 +1,5 @@
+import { DashboardRegistry, type IDashboardRegistry } from './dashboard/dashboard-registry'
+export type { IDashboardRegistry } from './dashboard/dashboard-registry'
 import 'reflect-metadata'
 import { randomUUID } from 'node:crypto'
 
@@ -100,19 +102,6 @@ type DispatcherAggregator =
     Pick<ManifestAggregator, 'listManifests' | 'configModuleOwners'>
     & Partial<Pick<ManifestAggregator, 'findCommand' | 'listCommandNames' | 'getPool'>>
 
-/** Hub-side index of live dashboards keyed by (userId, serviceName).
- *  RemoteCmdInvoker registers each dashboard it spawns so UI callback
- *  handlers (telegram, web) and built-ins (`/dashboard`, `/wipe_chat`)
- *  can find them — local `active_services` only ever holds in-process
- *  services, so it can't be the lookup table for remote dashboards. */
-export interface IDashboardRegistry<UICtx extends BaseUIContext = BaseUIContext> {
-    setDashboard(userId: string, serviceName: string, dashboard: ServiceDashboard<UICtx>): void
-    getDashboard(userId: string, serviceName: string): ServiceDashboard<UICtx> | undefined
-    removeDashboard(userId: string, serviceName: string): void
-    listUserDashboards(userId: string): Array<{ serviceName: string; dashboard: ServiceDashboard<UICtx> }>
-    trackRunDashboard?(userId: string, serviceName: string, dashboard: ServiceDashboard<UICtx>): () => void
-}
-
 function countRequiredLeaves(tree: ArgTree): number {
     let n = 0
     for (const { leaf } of walkArgLeaves(tree)) {
@@ -125,8 +114,7 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
     implements IDashboardRegistry<UIContextType> {
     private readonly administrativeCommands = new Set<string>()
     private active_services: Map<string, Array<BaseCommandService<any>>>
-    private dashboards: Map<string, ServiceDashboard<UIContextType>> = new Map()
-    private runDashboards = new Map<string, Map<ServiceDashboard<UIContextType>, string>>()
+    private readonly dashboardRegistry = new DashboardRegistry<UIContextType>()
     private cmd_registry: Map<string, IUICommandEntry<UIContextType>>
     /** Required-leaf count per local command, computed once at registration.
      *  The local registry's tree is immutable post-register, so the count
@@ -741,83 +729,32 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
         }
     }
 
-    /** Destroy dashboard and remove reference (for explicit close / wipe) */
-    async destroyDashboard(userId: string, serviceName: string) {
-        const dash = this.getDashboard(userId, serviceName)
-        if (dash) {
-            await dash.destroy()
-            if (this.dashboards.get(this.dashboardKey(userId, serviceName)) === dash) {
-                this.removeDashboard(userId, serviceName)
-            }
-            this.untrackRunDashboard(userId, dash)
-        }
+    destroyDashboard(userId: string, serviceName: string) {
+        return this.dashboardRegistry.destroyDashboard(userId, serviceName)
     }
 
-    /** Destroy all dashboards for a user */
-    async destroyAllDashboards(userId: string) {
-        const runs = this.runDashboards.get(userId)
-        if (runs) {
-            for (const dashboard of Array.from(runs.keys())) {
-                await dashboard.destroy()
-                this.untrackRunDashboard(userId, dashboard)
-            }
-        }
-        const keys = Array.from(this.dashboards.keys()).filter(k => k.startsWith(userId + ':'))
-        for (const key of keys) {
-            const dash = this.dashboards.get(key)
-            if (dash) {
-                await dash.destroy()
-            }
-            this.dashboards.delete(key)
-        }
-    }
-
-    // Dashboard management
-
-    private dashboardKey(userId: string, serviceName: string) {
-        return `${userId}:${serviceName}`
+    destroyAllDashboards(userId: string) {
+        return this.dashboardRegistry.destroyAllDashboards(userId)
     }
 
     setDashboard(userId: string, serviceName: string, dashboard: ServiceDashboard<UIContextType>) {
-        this.dashboards.set(this.dashboardKey(userId, serviceName), dashboard)
+        return this.dashboardRegistry.setDashboard(userId, serviceName, dashboard)
     }
 
     trackRunDashboard(userId: string, serviceName: string, dashboard: ServiceDashboard<UIContextType>): () => void {
-        const runs = this.runDashboards.get(userId) ?? new Map()
-        runs.set(dashboard, serviceName)
-        this.runDashboards.set(userId, runs)
-        return () => this.untrackRunDashboard(userId, dashboard)
-    }
-
-    private untrackRunDashboard(userId: string, dashboard: ServiceDashboard<UIContextType>): void {
-        const runs = this.runDashboards.get(userId)
-        if (runs?.delete(dashboard) && runs.size === 0) this.runDashboards.delete(userId)
+        return this.dashboardRegistry.trackRunDashboard(userId, serviceName, dashboard)
     }
 
     getDashboard(userId: string, serviceName: string): ServiceDashboard<UIContextType> | undefined {
-        let latest = this.dashboards.get(this.dashboardKey(userId, serviceName))
-        for (const [dashboard, name] of this.runDashboards.get(userId) ?? []) {
-            if (name === serviceName) latest = dashboard
-        }
-        return latest
+        return this.dashboardRegistry.getDashboard(userId, serviceName)
     }
 
     removeDashboard(userId: string, serviceName: string) {
-        this.dashboards.delete(this.dashboardKey(userId, serviceName))
+        return this.dashboardRegistry.removeDashboard(userId, serviceName)
     }
 
     listUserDashboards(userId: string): Array<{ serviceName: string; dashboard: ServiceDashboard<UIContextType> }> {
-        const prefix = userId + ':'
-        const out: Array<{ serviceName: string; dashboard: ServiceDashboard<UIContextType> }> = []
-        for (const [key, dashboard] of this.dashboards) {
-            if (key.startsWith(prefix)) {
-                out.push({ serviceName: key.slice(prefix.length), dashboard })
-            }
-        }
-        for (const [dashboard, serviceName] of this.runDashboards.get(userId) ?? []) {
-            out.push({ serviceName, dashboard })
-        }
-        return out
+        return this.dashboardRegistry.listUserDashboards(userId)
     }
 
     async UserServiceSessions(userId: string, serviceName: string): Promise<string[]> {
