@@ -1,5 +1,6 @@
 module.exports = {
     preset: 'ts-jest',
+    coverageThreshold: { global: { statements: 60, branches: 63, functions: 59, lines: 64 } },
     testEnvironment: 'node',
     globalSetup: '<rootDir>/jest.setup-mongodb.js',
     roots: ['<rootDir>/src'],

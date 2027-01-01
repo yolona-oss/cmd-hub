@@ -28,7 +28,16 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
-      - name: Run workspace tests and check dependency declarations
-        run: pnpm run test
+      - name: Run workspace tests with package coverage and check dependencies
+        run: pnpm run test:coverage
+      - name: Upload package coverage summaries
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-coverage
+          path: |
+            packages/*/coverage/coverage-summary.json
+            plugins/*/*/coverage/coverage-summary.json
+          if-no-files-found: error
       - name: Run local Telegram smoke scenarios
         run: pnpm --filter @cmd-hub/telegram-example run smoke --suite all

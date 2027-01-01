@@ -13,3 +13,6 @@ config.docker.json
 .worktrees/
 tsconfig.tsbuildinfo
 .claude
+
+# Workspace Jest coverage reports
+coverage/
