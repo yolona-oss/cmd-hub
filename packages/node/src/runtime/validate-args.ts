@@ -38,24 +38,24 @@ export function runLeafValidators(
     rawArgs: { [k: string]: string },
     slicePrefix: string = '',
 ): void {
+    for (const failure of leafFailures(tree, rawArgs, slicePrefix)) {
+        throw new ValidationFailedError(failure.path, failure.reason, failure.raw)
+    }
+}
+
+/** Keep validation lazy so Invoke still stops at the first rejection. */
+export function* leafFailures(tree: ArgTree, rawArgs: Record<string, string>, slicePrefix = '') {
     for (const { pathKey, leaf } of walkArgLeaves(tree)) {
         if (!leaf.validator) continue
-        const raw = lookupRaw(rawArgs, slicePrefix, pathKey)
+        const path = slicePrefix + pathKey
+        if (!Object.hasOwn(rawArgs, path)) continue
+        const raw = rawArgs[path]
         if (raw === undefined) continue
         const result = leaf.validator(raw)
         if (result === true) continue
         const reason = typeof result === 'string' ? result : 'validation failed'
-        throw new ValidationFailedError(`${slicePrefix}${pathKey}`, reason, raw)
+        yield { path, reason, raw }
     }
-}
-
-function lookupRaw(
-    rawArgs: { [k: string]: string },
-    slicePrefix: string,
-    pathKey: string,
-): string | undefined {
-    if (slicePrefix.length === 0) return rawArgs[pathKey]
-    return rawArgs[`${slicePrefix}${pathKey}`]
 }
 
 /** Strip a single trailing `/` so callers can pass either form. */

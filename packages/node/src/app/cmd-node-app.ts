@@ -34,8 +34,8 @@ import {
 import { CmdHubProto, treeToProto } from '@cmd-hub/transport'
 import { hardwareInfo } from '../manifest/hardware-info'
 import type { IExecutor, RunnableService } from '../runtime/invoke-server'
-import { runLeafValidators, ValidationFailedError } from '../runtime/validate-args'
-import { CAP_NodeManifest, CAP_NodeExecutor, CAP_NodeSessionSeed, CAP_NodeManagedSession } from '../capabilities'
+import { leafFailures, runLeafValidators, ValidationFailedError } from '../runtime/validate-args'
+import { CAP_NodeManifest, CAP_NodeExecutor, CAP_NodePreflight, CAP_NodeSessionSeed, CAP_NodeManagedSession } from '../capabilities'
 
 type NodeManifest = CmdHubProto.NodeManifest
 type ProtoCommand = CmdHubProto.Command
@@ -363,6 +363,23 @@ export class CmdNodeApp<Cfg = unknown> extends Application<Cfg> {
         const app = this
 
         return {
+            preflight({ commandName, args }) {
+                const invalidPaths: string[] = []
+                const check = (tree: ArgTree, prefix = '') => {
+                    for (const { path } of leafFailures(tree, args, prefix)) invalidPaths.push(path)
+                }
+                const fn = functionCommands.get(commandName)
+                if (fn) {
+                    if (fn.argsClass) check(buildArgTreeFromClass(fn.argsClass))
+                } else {
+                    const cls = serviceClasses.get(commandName)
+                    if (!cls) return undefined
+                    const meta = getCmdServiceMeta(cls)!
+                    check(buildArgTreeFromClass(meta.args), 'args/')
+                    check(buildArgTreeFromClass(meta.intercom), 'intercom/')
+                }
+                return { invalidPaths }
+            },
             async createService(start: InvokeStart, checkpoint?: () => Promise<void>, writeSession?: (updates: Record<string, unknown>) => Promise<void>): Promise<RunnableService> {
                 const fnSpec = functionCommands.get(start.commandName)
                 if (fnSpec) {
@@ -454,7 +471,9 @@ export class CmdNodeApp<Cfg = unknown> extends Application<Cfg> {
     }
 
     async Initialize(): Promise<void> {
-        this.provide(CAP_NodeExecutor, this.buildExecutor())
+        const executor = this.buildExecutor()
+        this.provide(CAP_NodeExecutor, executor)
+        if (executor.preflight) this.provide(CAP_NodePreflight, true)
         this.provide(CAP_NodeSessionSeed, true)
         this.provide(CAP_NodeManagedSession, true)
         // Manifest is built at BeforeServices, after Storage/Transport caps

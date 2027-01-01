@@ -8,6 +8,7 @@ service CmdHubService {
 }
 
 service CmdNodeService {
+  rpc Preflight(PreflightRequest) returns (PreflightResponse);
   rpc Invoke(stream InvokeClient) returns (stream InvokeServer);
   rpc ConfigReload(ConfigReloadRequest) returns (ConfigReloadResponse);
   rpc GetManifest(GetManifestRequest) returns (NodeManifest);
@@ -169,6 +170,16 @@ message ConfigReloadResponse {
 }
 message GetManifestRequest {
   string node_id = 1;
+}
+
+// Advisory leaf validation only. Files and session state stay on the hub.
+message PreflightRequest {
+  string command_name = 1;
+  map<string, string> args = 2;
+}
+message PreflightResponse {
+  // Schema paths only. Validator messages can contain private values.
+  repeated string invalid_paths = 1;
 }
 
 message InvokeClient {

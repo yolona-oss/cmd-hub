@@ -10,12 +10,18 @@ import {
 } from '../../grpc/generated/cmd_node'
 import { GrpcCmdNodeClient, InMemoryChannelResolver } from '../grpc-cmd-node-client'
 
-function startMockNodeServer(onStart: (
+type OnStart = (
     start: InvokeStart,
     call: grpc.ServerDuplexStream<InvokeClient, InvokeServer>,
-) => void): Promise<{ address: string; shutdown: () => Promise<void> }> {
+) => void
+
+function startMockNodeServer(
+    onStart: OnStart,
+    preflight: CmdNodeServiceServer['preflight'] = (_call, cb) => cb({ code: grpc.status.UNIMPLEMENTED }),
+): Promise<{ address: string; shutdown: () => Promise<void> }> {
     const server = new grpc.Server()
     const impl: CmdNodeServiceServer = {
+        preflight,
         invoke(call) {
             call.on('data', (msg: InvokeClient) => {
                 if (msg.start !== undefined) onStart(msg.start, call)
@@ -122,5 +128,46 @@ describe('GrpcCmdNodeClient', () => {
         } finally {
             await node.shutdown()
         }
+    })
+})
+
+describe('GrpcCmdNodeClient.preflight', () => {
+    const request = { commandName: 'echo', args: { name: 'abc' } }
+    const resolver = new InMemoryChannelResolver(addr => new CmdNodeServiceClient(addr, grpc.credentials.createInsecure()))
+    const client = new GrpcCmdNodeClient(resolver)
+    const invoke = jest.fn()
+    let node: Awaited<ReturnType<typeof startMockNodeServer>>
+
+    async function connect(handler?: CmdNodeServiceServer['preflight']) {
+        node = await startMockNodeServer(invoke, handler)
+        resolver.attach('N1', node.address)
+    }
+
+    afterEach(async () => {
+        resolver.clear()
+        await node.shutdown()
+        expect(invoke).not.toHaveBeenCalled()
+    })
+
+    it('distinguishes unsupported peers from successful validation', async () => {
+        await connect()
+        await expect(client.preflight('N1', request)).resolves.toBeUndefined()
+    })
+
+    it('bounds a stalled RPC by its deadline', async () => {
+        await connect(() => {})
+        await expect(client.preflight('N1', request, { timeoutMs: 100 }))
+            .rejects.toMatchObject({ code: grpc.status.DEADLINE_EXCEEDED })
+    })
+
+    it('cancels an in-flight RPC and skips an already aborted request', async () => {
+        const controller = new AbortController()
+        const handler = jest.fn(() => controller.abort())
+        await connect(handler)
+        await expect(client.preflight('N1', request, { signal: controller.signal }))
+            .rejects.toMatchObject({ code: grpc.status.CANCELLED })
+        await expect(client.preflight('N1', request, { signal: controller.signal }))
+            .rejects.toMatchObject({ name: 'AbortError' })
+        expect(handler).toHaveBeenCalledTimes(1)
     })
 })

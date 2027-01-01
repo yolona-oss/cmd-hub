@@ -1,4 +1,11 @@
-import { argBranch, argLeaf } from '@cmd-hub/common'
+import 'reflect-metadata'
+import { EventEmitter } from 'events'
+import { credentials, ServerCredentials, status } from '@grpc/grpc-js'
+import { argBranch, argLeaf, CmdArg, CmdOneShot, CmdService } from '@cmd-hub/common'
+import { CmdHubProto, GrpcCmdNodeClient, NODE_PREFLIGHT_CAPABILITY } from '@cmd-hub/transport'
+import { CmdNodeApp } from '../../app/cmd-node-app'
+import { CAP_NodeExecutor } from '../../capabilities'
+import { makeInvokeServerImpl, startNodeGrpcServer } from '../invoke-server'
 import { runLeafValidators, ValidationFailedError } from '../validate-args'
 
 describe('runLeafValidators', () => {
@@ -67,5 +74,80 @@ describe('runLeafValidators', () => {
         })
         expect(() => runLeafValidators(tree, { a: 'x', b: 'y' })).toThrow(ValidationFailedError)
         expect(secondCalled).toBe(false)
+    })
+})
+
+describe('node preflight RPC', () => {
+    it('returns only schema paths and never enters execution or binds required files', async () => {
+        const construct = jest.fn()
+        const run = jest.fn(async () => {})
+        class Fields {
+            @CmdArg({ validator: raw => {
+                if (raw === 'throw') throw new Error('private details')
+                return raw === 'ok' || 'unexpected value ' + raw
+            } })
+            value!: string
+
+            @CmdArg({ required: true, displayHint: 'telegram:document' })
+            file!: string
+        }
+        class Controls {
+            @CmdArg({ validator: raw => raw === 'yes' })
+            pause!: string
+        }
+        @CmdService({
+            name: 'service', description: 'Service', compatibilityId: 'test.service',
+            version: '1.0.0', args: Fields, intercom: Controls,
+        })
+        class Service extends EventEmitter {
+            constructor() { super(); construct() }
+            async receiveMsg() {}
+            run = run
+        }
+        const app = new CmdNodeApp({
+            configPath: '', inlineConfig: {}, name: 'test-preflight',
+            nodeId: 'n', nodeName: 'node', version: '1.0.0',
+        })
+        app.useCommand(Service)
+        app.useCommand(CmdOneShot({
+            name: 'once', description: 'Once', compatibilityId: 'test.once',
+            version: '1.0.0', argsClass: Fields, invokable: run,
+        }))
+        await app.Initialize()
+        const executor = app.get(CAP_NodeExecutor)!
+        expect(executor.getManifest().publishedCapabilities).toContain(NODE_PREFLIGHT_CAPABILITY)
+        const create = jest.spyOn(executor, 'createService')
+        let authorized = true
+        const server = await startNodeGrpcServer({
+            bindAddress: '127.0.0.1:0',
+            credentials: ServerCredentials.createInsecure(),
+            impl: makeInvokeServerImpl({
+                executor, nodeUiMessageRegistry: app.nodeUiMessageRegistry,
+                authorizeCall: () => authorized,
+            }),
+        })
+        const stub = new CmdHubProto.CmdNodeServiceClient(server.boundAddress, credentials.createInsecure())
+        const client = new GrpcCmdNodeClient({ getChannelFor: () => stub })
+        const check = (commandName: string, args: Record<string, string>) =>
+            client.preflight('n', { commandName, args })
+        try {
+            await expect(check('once', { value: 'ok' })).resolves.toEqual({ invalidPaths: [] })
+            await expect(check('once', { value: 'private' })).resolves.toEqual({ invalidPaths: ['value'] })
+            await expect(check('service', { 'args/value': 'ok', 'intercom/pause': 'yes' }))
+                .resolves.toEqual({ invalidPaths: [] })
+            await expect(check('service', { 'args/value': 'private', 'intercom/pause': 'no' }))
+                .resolves.toEqual({ invalidPaths: ['args/value', 'intercom/pause'] })
+            await expect(check('once', { value: 'throw' }))
+                .rejects.toMatchObject({ code: status.INTERNAL, details: 'Preflight failed' })
+            await expect(check('missing', {})).rejects.toMatchObject({ code: status.NOT_FOUND })
+            authorized = false
+            await expect(check('once', {})).rejects.toMatchObject({ code: status.PERMISSION_DENIED })
+            expect(create).not.toHaveBeenCalled()
+            expect(construct).not.toHaveBeenCalled()
+            expect(run).not.toHaveBeenCalled()
+        } finally {
+            stub.close()
+            await server.shutdown()
+        }
     })
 })

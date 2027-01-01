@@ -69,6 +69,7 @@ export interface RunnableService {
  * over its registered services; tests pass an in-memory stub.
  */
 export interface IExecutor {
+    preflight?(request: CmdHubProto.PreflightRequest): CmdHubProto.PreflightResponse | undefined
     createService(start: InvokeStart, checkpoint?: () => Promise<void>, writeSession?: (updates: Record<string, unknown>) => Promise<void>): Promise<RunnableService>
     /** Manifest accessor used by the GetManifest RPC. */
     getManifest(): NodeManifest
@@ -102,6 +103,19 @@ export function makeInvokeServerImpl(
         !authorizeCall || authorizeCall(call)
 
     return {
+        preflight(call, callback) {
+            if (!allowed(call)) return callback(denied())
+            if (call.cancelled) return
+            if (!executor.preflight) return callback({ code: grpc.status.UNIMPLEMENTED })
+            let result
+            try {
+                result = executor.preflight(call.request)
+            } catch {
+                return callback({ code: grpc.status.INTERNAL, details: 'Preflight failed' })
+            }
+            if (!result) return callback({ code: grpc.status.NOT_FOUND, details: 'Unknown command' })
+            callback(null, result)
+        },
         invoke(call: grpc.ServerDuplexStream<InvokeClient, InvokeServer>) {
             if (!allowed(call)) { call.emit('error', denied()); return }
             let svc: RunnableService | null = null
