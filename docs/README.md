@@ -22,4 +22,5 @@ Operator-facing documentation for the cmd-hub federation framework.
 
 1. [`../AGENTS.md`](../AGENTS.md) — repo layout, build, and run commands
 2. [Command and message flow](../packages/core/docs/message-flow.md) — dispatch, service dashboards, Telegram replies, and cleanup
-3. [`./roadmap.md`](./roadmap.md) — what's deferred and where the seams live
+3. [Package coverage](./package-coverage.md) — reproduce the CI reports and review package minimums
+4. [`./roadmap.md`](./roadmap.md) — what's deferred and where the seams live
