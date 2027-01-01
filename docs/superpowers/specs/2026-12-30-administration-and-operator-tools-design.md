@@ -49,7 +49,7 @@ Exercise mutations against temporary staging accounts, plans, balances, and node
 - The focused operator test verifies current authorization, actor binding, replay, and master protection. The Billing and Credits staging preset uses temporary accounts to verify confirmation, replay rejection, and one persisted audit record without production credentials. Federation administration remains scoped to the Node Federation workstream.
 
 - The staging scenario also disabled an active node, observed rejection of new work without losing credits, re-enabled the node, then forcibly cancelled a paid run after a persisted checkpoint. The checkpoint charge remained captured.
-- Verification passed with `pnpm run build`, `pnpm run test` (including dependency checks), and `pnpm --filter @cmd-hub/telegram-staging run smoke --suite billing-and-credits`.
+- Verification passed with `pnpm run build`, `pnpm run test` (including dependency checks), and `pnpm --filter @cmd-hub/telegram-example run smoke --suite billing-and-credits`.
 
 
 ## Plan lifecycle and failure references

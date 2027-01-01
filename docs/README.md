@@ -7,15 +7,14 @@ Operator-facing documentation for the cmd-hub federation framework.
 - **[Identity and Access design](./superpowers/specs/2026-12-29-identity-and-access-design.md)** — account migration, Telegram web login, and command catalog setup.
 - **[Telegram guided flows](./telegram-flows.md)** — configure custom screens, buttons, typed answers, and command launches.
 - **[Telegram Workflows implementation report](./telegram-workflows-report.md)** — comparison with the previous Telegram interface, verification, and remaining scope.
-- **[Telegram staging](../staging/telegram/README.md)** — local hub and node for live Telegram testing.
 - **[CLI reference](./cli.md)** — every `cmd-hub` subcommand (`ca-init`, `node-add`, `node-list`, `node-approve`, `node-remove`) with security notes.
 - **[Node deployment walkthrough](./node-deployment.md)** — full end-to-end procedure: build → CA → provision → wire config → run, plus a security model and vulnerability checklist.
-- **[Report Bot](../examples/report-bot/README.md)** — runnable Telegram example and end-to-end smoke scenario.
+- **[Telegram example](../examples/telegram/README.md)** — runnable Telegram example and end-to-end smoke scenario.
 - **[Roadmap](./roadmap.md)** — items deferred past v1 (multi-gateway, S3 file backend, external PKI, etc.).
 
 ## Reading order for a new operator
 
-1. [Report Bot](../examples/report-bot/README.md) — run the local stack in Telegram
+1. [Telegram example](../examples/telegram/README.md) — run the local stack in Telegram
 2. [`cli.md`](./cli.md) — learn the operator surface
 3. [`node-deployment.md`](./node-deployment.md) — production-ready provisioning + security walkthrough
 

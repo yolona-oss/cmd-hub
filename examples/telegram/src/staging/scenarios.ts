@@ -4,11 +4,10 @@ import type { FileHandle } from '@cmd-hub/common'
 import { CAP_BillingLedger, CAP_FileBackend, CAP_ManagerRepo, CAP_ServiceStore, DEFAULT_ACCOUNT_SESSION_NAME, DEFAULT_SESSION_EXPIRITY_MS, CAP_OperatorApplications, CAP_OperatorStatements, CAP_StorageConnection, accountPrincipalKey, requireCap } from '@cmd-hub/common'
 import { BillingPaymentIntake, CAP_OperatorAutoPayout, TestPaymentProvider, type CmdHubApp, type CommandCatalogOptions, type RemoteInvokeResult } from '@cmd-hub/core'
 import type { CmdRegistrable } from '@cmd-hub/node'
-import type { TelegramFlowConfig } from '@cmd-hub/ui-telegram'
 import { CAP_CmdNodeRegistry, CAP_ManifestAggregator } from '@cmd-hub/transport'
 import { narrowToMongo } from '@cmd-hub/storage-mongo'
-import { reportCommands } from '@cmd-hub/report-bot'
-import { reportHome } from './report-home'
+import { applicationProfile } from '../hub/catalog'
+import { commands } from '../node/commands'
 import { telegramWorkflows } from './telegram-workflows'
 import { BaseCommandService, CmdOneShot, CmdService, CmdServiceData, GlobalServiceArgs, GlobalServiceIntercom } from '@cmd-hub/common'
 
@@ -16,14 +15,8 @@ export interface StagingSuite {
     billingSmoke?: boolean
     federationSmoke?: boolean
     reportBot?: boolean
-    hiddenRunPanels?: readonly string[]
     commands: readonly CmdRegistrable[]
     commandCatalog?: CommandCatalogOptions
-    telegram?: {
-        draftFields?: Record<string, string[]>
-        listFields?: Record<string, Record<string, string[]>>
-    }
-    customFlow?: TelegramFlowConfig
     smoke?(context: {
         hub: CmdHubApp
         managerId?: string
@@ -34,15 +27,12 @@ export interface StagingSuite {
     }): Promise<void>
 }
 
-export interface SuiteSelection {
-    name: string
-    modulePath?: string
-}
-
 const basic: StagingSuite = {
     commands: [CmdOneShot({
-        name: 'stage_ping', description: 'Check the connection to the staging node',
-        compatibilityId: 'staging.basic.ping', version: '1.0.0',
+        name: 'stage_ping',
+        description: 'Check the connection to the staging node',
+        compatibilityId: 'staging.basic.ping',
+        version: '1.0.0',
         async invokable(ctx) { ctx.emit({ kind: 'message', text: 'Staging node is reachable.' }) },
     })],
     async smoke({ hub, invoke, output }) {
@@ -278,24 +268,23 @@ const federation: StagingSuite = {
 
 const reportBot: StagingSuite = {
     reportBot: true,
-    commands: reportCommands,
-    customFlow: reportHome,
-    hiddenRunPanels: ['report_preview', 'report_compare', 'report_scenario'],
-    telegram: { draftFields: { report_export: ['args/order', 'args/breakdown'], report_compare: ['breakdown', 'reduction'], report_scenario: ['reduction'] } },
-    commandCatalog: {
-        mode: 'merge',
-        menu: {
-            report_preview: { label: 'Разобрать пример' },
-            report_compare: { label: 'Проверить выгрузку' },
-            report_scenario: { label: 'Оценить снижение возвратов' },
-            report_export: { label: 'Скачать отчёт' },
-        },
-        billing: { prices: { report_export: { credits: 2 } } },
-    },
-    async smoke({ hub, invoke, managerId, nextFile }) {
+    commands,
+    commandCatalog: applicationProfile.commandCatalog,
+    async smoke({ hub, invoke, managerId, nextFile, output }) {
         assert.ok(managerId)
         const accountId = accountPrincipalKey({ id: managerId })
         const ledger = requireCap(hub, CAP_BillingLedger)
+        const greeting = await invoke('greet', { name: 'Ada', style: 'Formal' })
+        assert.equal(greeting.success, true)
+        assert.match(greeting.markup.text, /Good day, Ada/)
+        const counter = await invoke('counter', { 'args/steps': '3' })
+        assert.equal(counter.success, true, counter.markup.text)
+        assert.match(counter.markup.text + output(), /Saved count: 3/)
+        const { sessionLayer } = await requireCap(hub, CAP_ServiceStore).load({
+            userId: '12345', serviceName: 'counter', desiredSessionId: DEFAULT_ACCOUNT_SESSION_NAME,
+            incrementalExpirity: true, defaultExpirityMs: DEFAULT_SESSION_EXPIRITY_MS,
+        })
+        assert.deepEqual(sessionLayer.data.state, { count: 3 })
         const preview = await invoke('report_preview', {})
         assert.equal(preview.success, true)
         assert.match(preview.markup.text, /После возвратов: 945[^\d]000 → 920[^\d]000/)
@@ -352,12 +341,10 @@ const builtins = new Map<string, StagingSuite>([
     ['node-federation', federation],
 ])
 
-export function loadSuite(selection: SuiteSelection): StagingSuite {
-    const suite: StagingSuite | undefined = selection.modulePath
-        ? require(selection.modulePath).suite
-        : builtins.get(selection.name === 'project4' ? 'telegram-workflows' : selection.name)
-    if (!suite || !Array.isArray(suite.commands) || !suite.commands.length) {
-        throw new Error('Choose a built-in suite (telegram-workflows, basic, billing-and-credits, node-federation, or report-bot), or export a nonempty suite from a local CommonJS module')
-    }
-    return suite
+export function loadScenario(name: string): StagingSuite {
+    const scenario = builtins.get(name)
+    if (!scenario) throw new Error(`Unknown smoke scenario "${name}". Choose ${[...builtins.keys()].join(', ')}.`)
+    return scenario
 }
+
+export const scenarioNames = [...builtins.keys()]

@@ -11,6 +11,7 @@ export const reportHome: TelegramFlowConfig = {
                 [{ kind: 'form', label: 'Проверить свою выгрузку', command: 'report_compare' }],
                 [{ kind: 'form', label: 'Скачать отчёт', command: 'report_export' }],
                 [{ kind: 'screen', label: 'История', to: 'history' }, { kind: 'screen', label: 'Пресеты', to: 'presets' }],
+                [{ kind: 'screen', label: 'Примеры команд', to: 'examples' }],
                 [{ kind: 'screen', label: 'Формат CSV и кредиты', to: 'help' }],
             ],
         },
@@ -32,6 +33,14 @@ export const reportHome: TelegramFlowConfig = {
                 })),
                 [{ kind: 'screen', label: 'Выбрать другой процент', to: 'scenario', replace: true }],
                 [{ kind: 'back', label: 'К сравнению' }],
+            ],
+        },
+        examples: {
+            text: 'Примеры cmd-hub. Приветствие проверяет простую команду с параметрами. Счётчик показывает прогресс и сохраняет значение между запусками.',
+            rows: [
+                [{ kind: 'form', label: 'Приветствие', command: 'greet' }],
+                [{ kind: 'form', label: 'Счётчик', command: 'counter' }],
+                [{ kind: 'back', label: 'Назад' }],
             ],
         },
         help: {

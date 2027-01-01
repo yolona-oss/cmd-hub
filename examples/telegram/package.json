@@ -1,17 +1,18 @@
 {
-    "name": "@cmd-hub/telegram-staging",
+    "name": "@cmd-hub/telegram-example",
     "version": "0.0.0",
     "private": true,
     "scripts": {
         "build": "tsc --build --pretty",
-        "start": "node build/src/stand.js",
-        "banner": "node build/src/stand.js --sync-welcome-banner",
-        "smoke": "node build/src/stand.js --smoke"
+        "start": "node build/src/hub/index.js",
+        "start:hub": "node build/src/hub/index.js --hub-only",
+        "start:node": "node build/src/node/index.js",
+        "banner": "node build/src/hub/banner.js",
+        "smoke": "node build/src/staging/smoke.js"
     },
     "dependencies": {
         "@cmd-hub/common": "workspace:*",
         "@cmd-hub/core": "workspace:*",
-        "@cmd-hub/report-bot": "workspace:*",
         "@cmd-hub/node": "workspace:*",
         "@cmd-hub/storage-mongo": "workspace:*",
         "@cmd-hub/transport": "workspace:*",
