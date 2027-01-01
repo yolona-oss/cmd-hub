@@ -1,3 +1,4 @@
+import { listKeyboard, syncPicker, hidePicker, pickerAnswer, type PickerState } from './guided-pickers'
 import { GuidedResults, FLOW_CALLBACK_PREFIX, DRAFT_RETENTION_MS } from './guided-results'
 import {
     batchReview, confirmBatch, LINKS_PER_PAGE,
@@ -65,9 +66,8 @@ export interface TelegramFlowConfig {
     screens: Readonly<Record<string, TelegramFlowScreen>>
 }
 
-interface Session {
+interface Session extends PickerState {
     owner: string
-    screen: string
     trail: string[]
     answers: Map<string, string>
     actions: Map<string, TelegramFlowAction>
@@ -80,8 +80,6 @@ interface Session {
     pendingForm?: FormRequest
     links?: { matches: readonly TelegramLinkMatch[]; page: number; selected: Set<string> }
     batch?: GuidedBatch
-    picker?: { screen: string; requestId: number }
-    listEdit?: { screen: string; selected: Set<string>; page: number }
 }
 
 interface FormRequest {
@@ -279,7 +277,7 @@ export class TelegramGuidedFlow {
             }
             return action
         }))
-        const list = this.listKeyboard(ctx, session, screen.prompt, scope.answers)
+        const list = listKeyboard(ctx, session, screen.prompt, scope.answers)
         if (list.length) rows.unshift(...list)
         if ((session.form || session.savedDraft) && session.screen === this.config.home) {
             const ru = ctx.manager.locale === 'ru'
@@ -328,73 +326,7 @@ export class TelegramGuidedFlow {
         }
         session.actions = actions
         session.expires = Date.now() + IDLE_TIMEOUT_MS
-        await this.syncPicker(ctx, session, screen.prompt)
-    }
-
-    private listKeyboard(ctx: TgContext, session: Session, prompt: TelegramFlowPrompt | undefined, answers: Answers): TelegramFlowAction[][] {
-        if (prompt?.mode !== 'multi-select' || !prompt.selection) {
-            session.listEdit = undefined
-            return []
-        }
-        const { choices, required } = prompt.selection
-        if (session.listEdit?.screen !== session.screen) {
-            session.listEdit = {
-                screen: session.screen, page: 0,
-                selected: new Set(readListField(answers.get(prompt.key) ?? '[]', choices, false)),
-            }
-        }
-        const { page, selected } = session.listEdit
-        const start = page * LINKS_PER_PAGE
-        const rows: TelegramFlowAction[][] = choices.slice(start, start + LINKS_PER_PAGE).map(value => [{
-            kind: 'list-toggle', value,
-            label: `${selected.has(value) ? '✓ ' : ''}${Array.from(value).slice(0, 55).join('')}`,
-        }])
-        const pagination: TelegramFlowAction[] = []
-        if (page > 0) pagination.push({ kind: 'list-page', page: page - 1, label: '‹' })
-        if (start + LINKS_PER_PAGE < choices.length) pagination.push({ kind: 'list-page', page: page + 1, label: '›' })
-        if (pagination.length) rows.push(pagination)
-        if (!required || selected.size) rows.push([{
-            kind: 'list-save', label: ctx.manager.locale === 'ru' ? `Готово (${selected.size})` : `Done (${selected.size})`,
-        }])
-        return rows
-    }
-
-    private async hidePicker(ctx: TgContext, session: Session): Promise<void> {
-        if (!session.picker) return
-        session.picker = undefined
-        const notice = await ctx.reply(ctx.manager.locale === 'ru' ? 'Клавиатура закрыта.' : 'Keyboard closed.', {
-            reply_markup: { remove_keyboard: true },
-        })
-        await ctx.telegram.deleteMessage(ctx.chat!.id, notice.message_id).catch(() => undefined)
-    }
-
-    private async syncPicker(ctx: TgContext, session: Session, prompt?: TelegramFlowPrompt): Promise<void> {
-        if (session.picker && session.picker.screen !== session.screen) await this.hidePicker(ctx, session)
-        if (!prompt?.picker || session.picker) return
-        const ru = ctx.manager.locale === 'ru'
-        const requestId = randomBytes(4).readInt32BE()
-        const button = prompt.picker === 'contact'
-            ? { text: ru ? 'Отправить контакт' : 'Share contact', request_contact: true }
-            : prompt.picker === 'location'
-                ? { text: ru ? 'Отправить геопозицию' : 'Share location', request_location: true }
-                : { text: ru ? 'Выбрать чат' : 'Choose chat', request_chat: { request_id: requestId, chat_is_channel: false } }
-        await ctx.reply(ru ? 'Используйте кнопку клавиатуры.' : 'Use the keyboard button.', {
-            reply_markup: { keyboard: [[button]], one_time_keyboard: true, resize_keyboard: true },
-        })
-        session.picker = { screen: session.screen, requestId }
-    }
-
-    private pickerAnswer(ctx: TgContext, session: Session, prompt: TelegramFlowPrompt): string | undefined {
-        const message = ctx.message
-        if (!message || session.picker?.screen !== session.screen) return undefined
-        if (prompt.picker === 'contact' && 'contact' in message) return message.contact.phone_number
-        if (prompt.picker === 'location' && 'location' in message) {
-            return `${message.location.latitude},${message.location.longitude}`
-        }
-        if (prompt.picker === 'chat' && 'chat_shared' in message && message.chat_shared.request_id === session.picker.requestId) {
-            return String(message.chat_shared.chat_id)
-        }
-        return undefined
+        await syncPicker(ctx, session, screen.prompt)
     }
 
     private async navigate(ctx: TgContext, session: Session, to: string, error?: string): Promise<void> {
@@ -502,7 +434,7 @@ export class TelegramGuidedFlow {
             }
             const previous = this.session(ctx)
             if (action.kind === 'screen' && action.to === this.config.home) {
-                if (previous?.picker) await this.hidePicker(ctx, previous)
+                if (previous?.picker) await hidePicker(ctx, previous)
                 await this.render(ctx, await this.newSession(ctx, previous), { fresh: true })
                 return
             }
@@ -701,7 +633,7 @@ export class TelegramGuidedFlow {
         }
         if (['/start', '/menu', `/start@${ctx.botInfo.username.toLowerCase()}`, `/menu@${ctx.botInfo.username.toLowerCase()}`].includes(command)) {
             await this.withChat(ctx, async () => {
-                if (previous?.picker) await this.hidePicker(ctx, previous)
+                if (previous?.picker) await hidePicker(ctx, previous)
                 const session = await this.newSession(ctx, previous)
                 await this.render(ctx, session, { fresh: true })
             })
@@ -731,7 +663,7 @@ export class TelegramGuidedFlow {
             return true
         }
         if (previous && prompt?.picker) {
-            const value = this.pickerAnswer(ctx, previous, prompt)
+            const value = pickerAnswer(ctx, previous, prompt)
             if (value !== undefined) {
                 await this.withChat(ctx, () => this.accept(ctx, previous, value, true))
                 return true

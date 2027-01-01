@@ -1,3 +1,4 @@
+import { TelegramFileDelivery } from './file-delivery'
 import { defaultScreens } from './default-screens'
 import { BaseUI } from '@cmd-hub/core'
 import { MessageType } from '@cmd-hub/core'
@@ -118,9 +119,14 @@ export class TelegramUI extends BaseUI<TgContext> {
     private readonly edits = new TelegramEditQueue()
     private readonly unreachable = new Set<string>()
     private readonly chatCommandLists = new Map<number, string>()
-    private readonly fileRetries = new Map<string, {
-        userId: string; messageId: number; handle: FileHandle; delivery: FileDeliveryContext; expires: number; busy: boolean
-    }>()
+    private readonly files = new TelegramFileDelivery({
+        telegram: () => this.bot.telegram,
+        deliver: (chat, work) => this.deliver(chat, work),
+        unreachable: this.unreachable,
+        observe: (chat, message) => this.guidedFlow?.observeMessage(chat, message),
+        canRead: async (command, ctx) => !await this.dispatcher.checkAccess(command, ctx, this.ContextType(), false),
+        dispatch: (ctx, work) => this.dispatchAsync('file delivery', ctx, work),
+    })
     private forms!: FormProvider
     private flowRunner!: FlowCommandRunner
 
@@ -353,60 +359,8 @@ export class TelegramUI extends BaseUI<TgContext> {
         await this.bot.telegram.deleteMessage(await this.telegramRecipient(user_id), Number(message_id))
     }
 
-    /** Deliver a file emitted by a node-side service. Buffers bytes from
-     *  the hub-side `IFileBackend` (capped at the Telegram document limit
-     *  to avoid OOM on accidental huge handles) and sends as a document
-     *  with the original filename. */
     async onFile(userId: string, handle: FileHandle, bytes: AsyncIterable<Buffer>, delivery?: FileDeliveryContext): Promise<void> {
-        const recipient = await this.telegramRecipient(userId)
-        try {
-            await this.sendFile(recipient, handle, bytes)
-        } catch (error) {
-            if (!delivery || this.unreachable.has(String(recipient))) throw error
-            const now = Date.now()
-            for (const [id, retry] of this.fileRetries) {
-                if (retry.expires <= now) this.fileRetries.delete(id)
-            }
-            if (this.fileRetries.size >= 256) throw error
-            const token = crypto.randomUUID()
-            const message = await this.deliver(recipient, () => this.bot.telegram.sendMessage(recipient,
-                'The file could not be delivered. You can resend it without running the command again.', {
-                    reply_markup: { inline_keyboard: [[{ text: 'Resend file', callback_data: `file_retry:${token}` }]] },
-                },
-            ))
-            this.fileRetries.set(token, {
-                userId, messageId: message.message_id, handle, delivery, expires: now + 30 * 60 * 1000, busy: false,
-            })
-        }
-    }
-
-    private async sendFile(recipient: string | number, handle: FileHandle, bytes: AsyncIterable<Buffer>): Promise<void> {
-        const TELEGRAM_DOCUMENT_LIMIT = 50 * 1024 * 1024
-        if (handle.size > TELEGRAM_DOCUMENT_LIMIT) {
-            await this.bot.telegram.sendMessage(
-                recipient,
-                `${UiUnicodeSymbols.error} File "${handle.name}" is ${handle.size}B — over Telegram's 50MB document limit; not delivered.`,
-            )
-            return
-        }
-        const chunks: Buffer[] = []
-        let total = 0
-        for await (const chunk of bytes) {
-            total += chunk.length
-            if (total > TELEGRAM_DOCUMENT_LIMIT) {
-                await this.bot.telegram.sendMessage(
-                    recipient,
-                    `${UiUnicodeSymbols.error} File "${handle.name}" exceeded Telegram's 50MB document limit during read; not delivered.`,
-                )
-                return
-            }
-            chunks.push(chunk)
-        }
-        const sent = await this.deliver(recipient, () => this.bot.telegram.sendDocument(recipient, {
-            source: Buffer.concat(chunks),
-            filename: handle.name,
-        }))
-        this.guidedFlow?.observeMessage(Number(recipient), sent.message_id)
+        await this.files.send(await this.telegramRecipient(userId), userId, handle, bytes, delivery)
     }
 
     /** Fire-and-forget wrapper for slow `bot.action`/`bot.command` handlers.
@@ -483,36 +437,7 @@ export class TelegramUI extends BaseUI<TgContext> {
     }
 
     private async setupActions() {
-        this.bot.action(/^file_retry:([a-f0-9-]+)$/, async ctx => {
-            const token = ctx.match[1]
-            const retry = this.fileRetries.get(token)
-            if (!retry || retry.expires <= Date.now() || ctx.chat?.type !== 'private'
-                || retry.userId !== TelegramUI.UserIdFromCtx(ctx) || retry.messageId !== ctx.callbackQuery.message?.message_id) {
-                await ctx.answerCbQuery('This delivery is unavailable.')
-                return
-            }
-            if (retry.busy) {
-                await ctx.answerCbQuery()
-                return
-            }
-            retry.busy = true
-            this.dispatchAsync('file delivery', ctx, async () => {
-                try {
-                    if (await this.dispatcher.checkAccess(retry.delivery.command, ctx as unknown as TgContext, this.ContextType(), false)) {
-                        this.fileRetries.delete(token)
-                        await ctx.reply('This delivery is unavailable.')
-                        return
-                    }
-                    await this.sendFile(ctx.chat!.id, retry.handle, retry.delivery.read())
-                    this.fileRetries.delete(token)
-                    await ctx.deleteMessage().catch(() => undefined)
-                } catch {
-                    await ctx.reply('The file is unavailable or delivery failed. Try again if it is still available.')
-                } finally {
-                    retry.busy = false
-                }
-            })
-        })
+        this.files.register(this.bot)
         this.bot.action(RegExp('dashboard_*'), (ctx) => {
             this.dispatchAsync('dashboard', ctx, async () => {
                 const action = String(ctx.match.input.slice('msg_bonder_'.length))
