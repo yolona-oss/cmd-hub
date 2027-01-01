@@ -50,6 +50,7 @@ interface RenewalRecord {
     plan: BillingPlan
     paymentId?: string
     checkoutAttempt?: string
+    checkoutStartedAt?: Date
     paymentReference?: string
     checkedAt?: Date
 }
@@ -249,7 +250,7 @@ export class MongoBillingLedger implements BillingLedger {
             _id: orderId, 'order.accountId': accountId, 'order.provider': provider,
             'order.amount.currency': amount.currency, 'order.amount.units': amount.units,
             paymentId: { $exists: false }, cancelledAt: { $exists: false }, ...attempt,
-        }, { $set: { checkoutAttempt: attemptId } })
+        }, { $set: { checkoutAttempt: attemptId, checkoutStartedAt: this.now() } })
         return renewal.matchedCount > 0
     }
 
@@ -782,6 +783,31 @@ export class MongoBillingLedger implements BillingLedger {
         const { _id, ...plan } = planVersion
         const paid = previous.term.paidAmount
         return { termId, plan, requiresConsent: paid?.currency !== plan.amount.currency || paid.units < plan.amount.units }
+    }
+
+    async recoverRenewalCheckout(
+        accountId: string, termId: string, provider: string, verifyUnpaid: (orderId: string) => Promise<boolean>,
+    ): Promise<'ready' | 'pending' | 'paid'> {
+        const pending = {
+            'order.accountId': accountId, priorTermId: termId, 'order.provider': provider,
+            cancelledAt: { $exists: false }, paymentId: { $exists: false }, checkoutAttempt: { $exists: true },
+        }
+        const order = await this.renewals.findOne(pending)
+        if (!order) return 'ready'
+        const claim = { ...pending, _id: order._id, checkoutAttempt: order.checkoutAttempt }
+        if (!order.checkoutStartedAt) {
+            // Legacy claims have no timestamp. Start the grace period on first retry.
+            await this.renewals.updateOne({ ...claim, checkoutStartedAt: { $exists: false } },
+                { $set: { checkoutStartedAt: this.now() } })
+            return 'pending'
+        }
+        if (this.now().getTime() - order.checkoutStartedAt.getTime() < 3_600_000) return 'pending'
+        if (!await verifyUnpaid(order._id)) return 'paid'
+
+        // A receipt or another retry can win while payment history is being read.
+        const closed = await this.renewals.updateOne({ ...claim, checkoutStartedAt: order.checkoutStartedAt },
+            { $set: { cancelledAt: this.now() } })
+        return closed.modifiedCount ? 'ready' : 'pending'
     }
 
     async prepareRenewal(accountId: string, orderId: string, provider: string, quote: RenewalQuote, consent?: PaymentAmount): Promise<SubscriptionPayment> {

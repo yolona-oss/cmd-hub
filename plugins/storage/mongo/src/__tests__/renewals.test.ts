@@ -75,3 +75,36 @@ it('preserves access after partial review and accounts for the remaining refund 
     expect(await ledger.approveReportedRefund(order.id, 12)).toMatchObject({ renewal: 'revoked' })
     expect((await ledger.quote('partial', [price])).items[0].covered).toBe(true)
 })
+
+it('replaces an abandoned Stars checkout only after successful reconciliation', async () => {
+    const account = 'retry'
+    const { order, quote } = await prepare(account)
+    const verify = jest.fn(async () => true)
+    const retry = () => ledger.recoverRenewalCheckout(account, 'old', provider, verify)
+    expect(await ledger.claimCheckout(order.id, account, provider, amount, 'first')).toBe(true)
+    expect(await retry()).toBe('pending')
+    expect(verify).not.toHaveBeenCalled()
+    time += 7_200_000
+    verify.mockRejectedValueOnce(new Error('offline'))
+    await expect(retry()).rejects.toThrow('offline')
+    expect(await ledger.claimCheckout(order.id, account, provider, amount, 'second')).toBe(false)
+    expect(await retry()).toBe('ready')
+    expect(await ledger.pendingRenewal(order.id)).toBeUndefined()
+    const next = await ledger.prepareRenewal(account, 'next', provider, quote)
+    expect(next.id).toBe('next')
+    expect(await ledger.claimCheckout(next.id, account, provider, amount, 'second')).toBe(true)
+    expect(await ledger.claimCheckout(order.id, account, provider, amount, 'first')).toBe(false)
+})
+
+it('preserves a payment that arrives during the checkout history check', async () => {
+    const account = 'late'
+    const { order, receipt } = await prepare(account)
+    await ledger.claimCheckout(order.id, account, provider, amount, 'first')
+    time += 7_200_000
+    expect(await ledger.recoverRenewalCheckout(account, 'old', provider, async () => {
+        expect(await ledger.fulfillRenewal(receipt)).toBe('fulfilled')
+        return true
+    })).toBe('pending')
+    expect(await ledger.fulfillRenewal(receipt)).toBe('duplicate')
+    expect((await ledger.latestSubscription(account))?.id).toBe(order.id)
+})

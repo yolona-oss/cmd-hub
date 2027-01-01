@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { log, type BillingLedger, type ISystemConfigRepo, type RenewalQuote } from '@cmd-hub/common'
 import { Markup, type Telegraf } from 'telegraf'
-import { reconcileStarsHistory, reconcileStarsPage, STARS_PAGE_SIZE, type StarsTransactionPage } from './stars-reconciliation'
+import { reconcileStarsHistory, reconcileStarsPage, verifyUnpaidRenewal, STARS_PAGE_SIZE, type StarsTransactionPage } from './stars-reconciliation'
 import { TelegramStarsPaymentProvider } from './stars-payment-provider'
 import type { TgContext } from './types'
 
@@ -84,7 +84,10 @@ export function setupTelegramBilling(
             if (!account || !confirmation) return
             const purchase = await ledger.pendingPurchase(confirmation.orderId)
                 ?? await ledger.pendingRenewal(confirmation.orderId)
-            if (!purchase) return
+            if (!purchase) {
+                await ctx.reply('This payment has no open order. Check /credits and contact /paysupport if the payment is missing.')
+                return
+            }
             if (purchase.accountId !== account.accountId) throw new Error('Unexpected purchaser')
             const outcome = 'credits' in purchase
                 ? await ledger.fulfillPurchase(confirmation)
@@ -173,12 +176,24 @@ export function setupTelegramBilling(
         const account = await resolveAccount(String(ctx.from.id))
         if (!staged || !account?.active || staged.accountId !== account.accountId || staged.expires <= Date.now()) return
         try {
+            const state = await ledger.recoverRenewalCheckout?.(
+                account.accountId, staged.quote.termId, stars.id,
+                orderId => verifyUnpaidRenewal(orderId, ledger, resolveAccount, (offset, signal) => readStarsPage(bot, offset, signal)),
+            )
+            if (state === 'pending') {
+                await ctx.reply('A renewal checkout is still pending. If interrupted, retry /renew after one hour or contact /paysupport.')
+                return
+            }
+            if (state === 'paid') {
+                await ctx.reply('A payment was found. Check /credits or contact /paysupport before paying again.')
+                return
+            }
             const order = await ledger.prepareRenewal(account.accountId, id, stars.id, staged.quote, staged.quote.plan.amount)
             const checkout = await stars.createPayment(order)
             await ctx.reply(`Renew for ${order.amount.units} Stars`, Markup.inlineKeyboard([[Markup.button.url('Open renewal invoice', checkout.checkoutUrl)]]))
         } catch {
             log.warn('Telegram billing could not open a renewal invoice')
-            await ctx.reply('Renewal checkout is unavailable. Use /renew to refresh your quote.')
+            await ctx.reply('Renewal checkout is unavailable. Retry /renew later or contact /paysupport.')
         }
     })
 

@@ -89,6 +89,10 @@ export interface BillingLedger {
     latestSubscription(accountId: string): Promise<SubscriptionTerm | undefined>
     pendingRenewal(orderId: string): Promise<SubscriptionPayment | undefined>
     quoteRenewal(accountId: string, termId: string): Promise<RenewalQuote | undefined>
+    /** Reopen an abandoned checkout only after the provider has been checked outside the transaction. */
+    recoverRenewalCheckout?(
+        accountId: string, termId: string, provider: string, verifyUnpaid: (orderId: string) => Promise<boolean>,
+    ): Promise<'ready' | 'pending' | 'paid'>
     prepareRenewal(accountId: string, orderId: string, provider: string, quote: RenewalQuote, consent?: PaymentAmount): Promise<SubscriptionPayment>
     fulfillRenewal(payment: ConfirmedPayment): Promise<'fulfilled' | 'duplicate' | 'mismatch'>
     statistics(): Promise<BillingStatistics>
