@@ -98,3 +98,9 @@ All UI lists and argument discovery use catalog and access results. Discovery ca
 
 - **Availability overview.** Design an operator-facing view of command, node, and hub availability. Show which catalog commands can run, which eligible nodes can serve each command, and why an entry is unavailable. Include node registration state and connectivity, plus reachability of the hubs visible to the operator. Design the hub listing and its permissions separately from node registration.
 - **Remote CLI.** Design an SSH-like workflow for connecting the CLI to a remote hub or node. Require authentication on connection and authorization for each target and action. The transport, credentials, and permissions model are future design work.
+
+## Migration rehearsal, 2027-01-01
+
+The [MongoDB rehearsal](../../../plugins/storage/mongo/src/migrations/__tests__/migration-rehearsal.test.ts) passed on synthetic v1 data based on commit `9b7906b`. It covers a Telegram manager with a missing account link, a local CLI manager, the seeded web administrator and an invite signup. Unclassified identities and shared sessions blocked the upgrade. The dry run left the data unchanged. Two applications preserved retained settings, history, aliases and service sessions and removed the web-only records.
+
+The test copied a stopped standalone database, reopened the backup after migration, compared all original documents and indexes and upgraded the restored database again. A deployment still needs its own consistent backup, v1 code and configuration, and an isolated restore check before cutover. The rehearsal did not run a production restore or start a v1 bot.
