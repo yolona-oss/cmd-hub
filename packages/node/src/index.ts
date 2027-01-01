@@ -1,4 +1,4 @@
-export const NODE_VERSION = '2.0.0-rc.2'
+export const NODE_VERSION = '2.0.0'
 
 export * from './capabilities'
 

@@ -4,7 +4,7 @@ Status: opt-in billing, Telegram Stars checkout and renewals, promos, batch fund
 
 ## Goal and scope
 
-An application can opt into credit billing for hub commands. Accounts can inspect balances, acquire credits through supported providers, and run paid commands under plan and balance limits. An application without billing continues to use the framework's existing dispatch path. This workstream follows [the v2 overview](2026-11-19-cmd-hub-v2-overview-design.md) and [Identity and Access](2026-12-29-identity-and-access-design.md). The full administration menus, federation revenue distribution, statements, and payouts have their own workstreams.
+An application can opt into credit billing for hub commands. Accounts can inspect balances, acquire credits through supported providers, and run paid commands under plan and balance limits. An application without billing continues to use the framework's existing dispatch path. This workstream follows [the v2.0.0 overview](2026-11-19-cmd-hub-v2.0.0-overview-design.md) and [Identity and Access](2026-12-29-identity-and-access-design.md). The full administration menus, federation revenue distribution, statements, and payouts have their own workstreams.
 
 ## Current integration points
 
@@ -104,9 +104,9 @@ YooKassa documents disputes in its merchant cabinet. A master uses the confirmed
 
 - The hub checks the credit ledger during the first recovery cycle after startup and every 24 hours thereafter. It reads a consistent snapshot of grants, partial reversals, active reservations, and captures. The check is read-only. Discrepancies appear in the hub log and master billing statistics. A running Telegram adapter also sends the discrepancy counts to the configured master accounts. `/admin_billing_reconcile` runs the check on demand.
 - A remote command explicitly declared `retryable: true` in the hub catalog can retry once on a different eligible node after an interrupted stream. The retry keeps the invocation ID and billing reservation, rechecks current access, and binds captured credits to the serving node. Validation failures, operator stops, forced cancellations, checkpoints, managed sessions, and file output prevent replay. Use the flag only for operations safe to repeat.
-- Final v2 regression passed with 546 tests, dependency checks, and all three staging smoke presets. Added coverage for scoped Stars receipt recovery, detection of credit balance discrepancies, and a single eligible retry with the same invocation ID and reservation. Production payment and payout integrations remain host deployment steps.
+- Final v2.0.0 regression passed with 546 tests, dependency checks, and all three staging smoke presets. Added coverage for scoped Stars receipt recovery, detection of credit balance discrepancies, and a single eligible retry with the same invocation ID and reservation. Production payment and payout integrations remain host deployment steps.
 
-### v2 release candidate verification
+### cmd-hub v2.0.0 release candidate verification
 
 - The workspace build, dependency check, 548 tests, and all three local Telegram staging presets passed. The added coverage exercises archived renewals and Stars history pagination across a failed provider request.
 - Billing and Credits smoke verifies a user-facing reference for a thrown remote command. Node Federation smoke verifies archived and restored plan state, actual paid dispatch, and payout statements for the serving operator.

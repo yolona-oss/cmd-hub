@@ -47,7 +47,7 @@ export async function assertIdentityMigrationComplete(): Promise<void> {
 }
 
 /**
- * Run with v1 and v2 writers stopped. Mark a retained manager only after
+ * Run with v1 and v2.0.0 writers stopped. Mark a retained manager only after
  * repairing its account. Remove a web manager last so an interrupted cleanup
  * can reuse its ownership and legacy user ID on the next run.
  */

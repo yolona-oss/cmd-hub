@@ -4,11 +4,11 @@ Paste the prompt below into `codex exec` from the repository root after the usag
 
 ---
 
-Continue cmd-hub v2 implementation in this repository. Read `AGENTS.md` first, then inspect `git status`, recent commits, and the current code. Preserve all existing user changes. Do not reset, discard, or overwrite unrelated work.
+Continue cmd-hub v2.0.0 implementation in this repository. Read `AGENTS.md` first, then inspect `git status`, recent commits, and the current code. Preserve all existing user changes. Do not reset, discard, or overwrite unrelated work.
 
 Use these approved sources of truth:
 
-- `docs/superpowers/specs/2026-11-19-cmd-hub-v2-overview-design.md`
+- `docs/superpowers/specs/2026-11-19-cmd-hub-v2.0.0-overview-design.md`
 - `docs/superpowers/specs/2026-12-29-identity-and-access-design.md`
 - `docs/superpowers/specs/2026-12-30-billing-and-credits-design.md`
 - `docs/superpowers/specs/2026-12-30-administration-and-operator-tools-design.md`

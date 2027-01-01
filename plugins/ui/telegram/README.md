@@ -7,7 +7,7 @@ Attach a Telegram bot to a cmd-hub hub. Users can run typed commands, fill in gu
 Use Node.js 24, a fresh MongoDB database and a dedicated development bot. Install matching SDK versions.
 
 ```fish
-pnpm add --save-exact @cmd-hub/ui-telegram@next @cmd-hub/core@next @cmd-hub/storage-mongo@next zod@3
+pnpm add --save-exact @cmd-hub/ui-telegram@2.0.0 @cmd-hub/core@2.0.0 @cmd-hub/storage-mongo@2.0.0 zod@3
 ```
 
 Set `MONGO_URL` to the database URI and `TELEGRAM_BOT_TOKEN` to the bot token in the server environment. Keep the token out of source control. Save this as `bot.cjs`.

@@ -7,7 +7,7 @@ Build a command hub with `CmdHubApp`. The hub owns its command catalog, resolves
 Use Node.js 24 and install the same SDK version for each component.
 
 ```fish
-pnpm add --save-exact @cmd-hub/core@next @cmd-hub/common@next zod@3
+pnpm add --save-exact @cmd-hub/core@2.0.0 @cmd-hub/common@2.0.0 zod@3
 ```
 
 Save this as `hub.cjs`. The explicit catalog admits a `ping` command with no arguments, matching the [node example](https://www.npmjs.com/package/@cmd-hub/node).
@@ -52,7 +52,7 @@ Follow the [hub setup](https://github.com/yolona-oss/cmd-hub/blob/main/examples/
 
 The [SDK installation guide](https://github.com/yolona-oss/cmd-hub/blob/main/docs/sdk.md) includes a typed command and local verification steps. See the [Telegram example](https://github.com/yolona-oss/cmd-hub/tree/main/examples/telegram) for separate hub and node entry points. Its loopback settings are for development. Configure mTLS for production. Billing and federation are opt-in.
 
-Before starting v2 on v1 data, follow the [identity migration and rollback runbook](https://github.com/yolona-oss/cmd-hub/blob/main/docs/identity-migration.md).
+Before starting v2.0.0 on v1 data, follow the [identity migration and rollback runbook](https://github.com/yolona-oss/cmd-hub/blob/main/docs/identity-migration.md).
 
 ## License
 

@@ -7,7 +7,7 @@ Serve a browser interface for cmd-hub commands. Users sign in with Telegram and 
 Use Node.js 24, a fresh MongoDB database and a Telegram bot configured for your login domain. Install matching SDK versions.
 
 ```fish
-pnpm add --save-exact @cmd-hub/ui-web@next @cmd-hub/core@next @cmd-hub/storage-mongo@next zod@3
+pnpm add --save-exact @cmd-hub/ui-web@2.0.0 @cmd-hub/core@2.0.0 @cmd-hub/storage-mongo@2.0.0 zod@3
 ```
 
 Set these variables on the server and save the example as `web.cjs`.

@@ -7,7 +7,7 @@ Define commands and services for cmd-hub. This package provides argument decorat
 Use Node.js 24. Install matching versions of all `@cmd-hub` packages in your project.
 
 ```fish
-pnpm add --save-exact @cmd-hub/common@next
+pnpm add --save-exact @cmd-hub/common@2.0.0
 ```
 
 Save this as `ping.cjs`. A one-shot command runs once per invocation and sends its result through the supplied context.

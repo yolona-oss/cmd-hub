@@ -2,10 +2,10 @@
 
 Write all repository Markdown files in English.
 
-## Resume v2 work
+## Resume v2.0.0 work
 
 - Inspect Git status and recent commits before choosing the next step. Existing work may be uncommitted. Preserve it and continue from the first incomplete step.
-- Use section 10 of the [approved v2 overview](docs/superpowers/specs/2026-11-19-cmd-hub-v2-overview-design.md) for workstream order. [The infrastructure backlog](docs/roadmap.md) tracks separate work. Use descriptive workstream names in docs and staging presets.
+- Use section 10 of the [approved v2.0.0 overview](docs/superpowers/specs/2026-11-19-cmd-hub-v2.0.0-overview-design.md) for workstream order. [The infrastructure backlog](docs/roadmap.md) tracks separate work. Use descriptive workstream names in docs and staging presets.
 - Security and Reliability Fixes are complete on the baseline through `9b7906b`. Old plan checkboxes may still be unchecked.
 - The [overnight prompt](docs/superpowers/plans/2026-12-31-overnight-implementation-prompt.md) carries the implementation handoff for a fresh CLI session. Use the confirmed [Billing and Credits](docs/superpowers/specs/2026-12-30-billing-and-credits-design.md) and [Administration and Operator Tools](docs/superpowers/specs/2026-12-30-administration-and-operator-tools-design.md) decisions. Record verified progress and open decisions in the relevant spec so a later session can resume from disk.
 
