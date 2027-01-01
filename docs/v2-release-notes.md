@@ -1,5 +1,7 @@
 # cmd-hub v2 release candidates
 
+> We did not test Telegram workflows with a live bot or process real payments, refunds or payouts. Migration and rollback tests used synthetic data only.
+
 ## 2.0.0-rc.2
 
 All seven [SDK packages](sdk.md) now include a README with installation steps and a runnable example. The archive check verifies that each README names its package. The SDK versions and internal dependency pins advance together. Command behavior, wire formats and storage schemas are unchanged from `2.0.0-rc.1`.
