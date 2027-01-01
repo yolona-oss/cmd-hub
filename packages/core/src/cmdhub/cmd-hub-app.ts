@@ -1,3 +1,4 @@
+import { HubMaintenance } from './hub-maintenance'
 import { registerOperatorPayoutSettings } from './operator-payout-settings'
 import { CAP_OperatorAutoPayout, OperatorAutoPayout } from './operator-auto-payout'
 import { z } from 'zod'
@@ -26,7 +27,6 @@ import {
     CAP_SessionLogRepo,
     CAP_ServiceStore,
     CAP_BillingLedger,
-    BILLING_LEASE_RENEWAL_MS,
     CAP_AdminAudit,
     CAP_OperatorApplications,
     CAP_OperatorStatements,
@@ -103,12 +103,7 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
     private _aggregatorUnsubs: Array<() => void> = []
     private readonly federationDispatchers = new WeakSet<CmdDispatcher<BaseUIContext>>()
     private readonly operatorDispatchers = new WeakSet<CmdDispatcher<BaseUIContext>>()
-    private payoutTimer?: NodeJS.Timeout
-    private payoutWork?: Promise<void>
-    private nextCreditIntegrityCheck = 0
-    private creditIntegrityWarning?: string
-    private billingRecovery?: NodeJS.Timeout
-    private recoveryWork?: Promise<void>
+    private readonly maintenance = new HubMaintenance()
     private operatorTools?: OperatorTools
     readonly commandCatalog: CommandCatalog
 
@@ -280,39 +275,15 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
         if (ledger) {
             this.commandCatalog.replacePriceOverrides(await ledger.prices())
             await ledger.recoverExpiredReservations()
-            if (!this.billingRecovery) {
-                this.nextCreditIntegrityCheck = 0
-                this.billingRecovery = setInterval(() => {
-                    this.recoveryWork ??= ledger.recoverExpiredReservations()
-                        .catch(() => { log.warn('Could not recover expired billing reservations') })
-                        .then(async () => {
-                            if (Date.now() < this.nextCreditIntegrityCheck) return
-                            this.nextCreditIntegrityCheck = Date.now() + 86_400_000
-                            try {
-                                const report = await ledger.creditIntegrity()
-                                this.creditIntegrityWarning = report.mismatchedGrants || report.orphanedGrantReferences
-                                    ? `Credit ledger: ${report.mismatchedGrants} balance mismatches and ${report.orphanedGrantReferences} missing grant references. Use /admin_billing_reconcile.`
-                                    : undefined
-                                if (this.creditIntegrityWarning) {
-                                    const warning = this.creditIntegrityWarning
-                                    log.error(warning)
-                                    const recipients = readConfigSlice(this, accessConfig).masterTelegramIds
-                                    const telegram = this._uis.find(ui => ui.ContextType() === 'telegram' && ui.isRunning())
-                                    if (telegram) {
-                                        for (const id of new Set(recipients)) {
-                                            void Promise.resolve().then(() => telegram.sendMessage(id, warning))
-                                                .catch(() => log.warn('Could not send credit ledger warning to a master'))
-                                        }
-                                    }
-                                }
-                            } catch {
-                                log.warn('Could not check credit ledger integrity')
-                            }
-                        })
-                        .finally(() => { this.recoveryWork = undefined })
-                }, BILLING_LEASE_RENEWAL_MS)
-                this.billingRecovery.unref()
-            }
+            this.maintenance.startBilling(ledger, warning => {
+                const recipients = readConfigSlice(this, accessConfig).masterTelegramIds
+                const telegram = this._uis.find(ui => ui.ContextType() === 'telegram' && ui.isRunning())
+                if (!telegram) return
+                for (const id of new Set(recipients)) {
+                    void Promise.resolve().then(() => telegram.sendMessage(id, warning))
+                        .catch(() => log.warn('Could not send credit ledger warning to a master'))
+                }
+            })
         }
         const statementStore = this.get(CAP_OperatorStatements)
         const federation = this.get(CAP_OperatorNodes)
@@ -320,15 +291,10 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
             ? new OperatorStatementsService(ledger, statementStore, federation.settlement)
             : undefined
         const transferProvider = this.get(CAP_OperatorTransferProvider)
-        if (federation?.settlement.automaticPayouts && statementStore && transferProvider && !this.payoutTimer) {
+        if (federation?.settlement.automaticPayouts && statementStore && transferProvider && !this.has(CAP_OperatorAutoPayout)) {
             const payouts = new OperatorAutoPayout(statementStore, transferProvider)
             this.provide(CAP_OperatorAutoPayout, payouts)
-            this.payoutTimer = setInterval(() => {
-                this.payoutWork ??= payouts.processPending()
-                    .catch(() => { log.warn('Could not scan automatic operator payouts') })
-                    .finally(() => { this.payoutWork = undefined })
-            }, 60_000)
-            this.payoutTimer.unref()
+            this.maintenance.startPayouts(payouts)
         }
         const audit = this.get(CAP_AdminAudit)
         if (audit) {
@@ -338,7 +304,7 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
                 masters: () => readConfigSlice(this, accessConfig).masterTelegramIds,
                 hubs: readConfigSlice(this, accessConfig).observedHubs,
                 statements,
-                creditIntegrityWarning: () => this.creditIntegrityWarning,
+                creditIntegrityWarning: () => this.maintenance.creditIntegrityWarning,
                 applications: this.has(CAP_OperatorNodes) ? this.get(CAP_OperatorApplications) : undefined,
             }
             if (this.operatorTools) this.operatorTools.reconnect(deps)
@@ -491,13 +457,8 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
     }
 
     async terminate(): Promise<void> {
-        if (this.payoutTimer) clearInterval(this.payoutTimer)
-        this.payoutTimer = undefined
-        await this.payoutWork
+        await this.maintenance.stop()
         if (this.has(CAP_OperatorAutoPayout)) this.revoke(CAP_OperatorAutoPayout)
-        if (this.billingRecovery) clearInterval(this.billingRecovery)
-        this.billingRecovery = undefined
-        await this.recoveryWork
         if (this.get(CAP_BillingLedger)) {
             const outcomes = await Promise.allSettled(this._uis.map(ui => {
                 const dispatcher = (ui as { dispatcher?: unknown }).dispatcher as DispatcherForAttach | undefined
