@@ -95,7 +95,7 @@ it('rehearses a v1 upgrade and restores the stopped database with its original d
         expect(await inventory()).toEqual(original)
 
         const modules = collection(AccountModuleModel.collection.name)
-        await modules.updateOne({ _id: invited.moduleId }, { $push: { session_ids: telegram.session } })
+        await modules.updateOne({ _id: invited.moduleId }, { $set: { session_ids: [invited.session, telegram.session] } })
         await expect(migrateTelegramIdentity({ apply: true, classify })).rejects.toThrow('shares saved sessions')
         await modules.updateOne({ _id: invited.moduleId }, { $set: { session_ids: [invited.session] } })
         await migrateTelegramIdentity({ apply: true, classify })

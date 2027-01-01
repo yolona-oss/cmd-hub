@@ -137,3 +137,9 @@ The first verified payment for a renewal wins, including a delayed receipt for a
 Set `telegram.starsExcessPaymentMode` to `review` to suppress automatic requests. A master uses `/admin_refunds` privately to identify the order and charge, checks the payer in Telegram transaction history and issues the refund through the provider. The bot reconciles the outgoing transaction. The usual refund approval command only adjusts access on fulfilled orders. Customers can see outstanding extra payments in `/credits`.
 
 The workspace build and focused MongoDB, Telegram and core checks passed. Tests used local MongoDB and simulated Telegram responses, including an uncertain response followed by history confirmation. No real transfers were attempted.
+
+## Stabilization checks, 2027-01-01
+
+The concurrency tests sent 32 deliveries of one payment, raced 32 reservations against a finite balance and competed capture against release. Another test interrupted 48 simultaneous remote runs and verified that only runs before their billing checkpoint retried on a second provider. These are deterministic regression scenarios with simulated failures.
+
+A clean local install with pnpm 10.33.0 passed the workspace build, 578 tests across 107 suites, dependency checks and six isolated Telegram smoke scenarios. The [workspace workflow](../../../.github/workflows/ci.yml) runs the same commands for pushes and pull requests targeting `dev` and `main`.
