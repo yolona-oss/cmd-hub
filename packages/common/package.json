@@ -1,6 +1,6 @@
 {
     "name": "@cmd-hub/common",
-    "version": "2.0.0-rc.1",
+    "version": "2.0.0-rc.2",
     "main": "./build/src/index.js",
     "types": "./build/src/index.d.ts",
     "files": [

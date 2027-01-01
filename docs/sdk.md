@@ -1,6 +1,6 @@
 # Install and verify the cmd-hub SDK
 
-The seven SDK packages are available on npm as `2.0.0-rc.1` with the `next` tag. They ship CommonJS entry points and TypeScript declarations. Use Node.js 24, pnpm 10.33.0 and TypeScript 5.9. [Install the packages](#install-from-npm) or see the [release notes](v2-release-notes.md) before upgrading.
+The seven SDK packages ship CommonJS entry points and TypeScript declarations. Use Node.js 24, pnpm 10.33.0 and TypeScript 5.9. [Install from npm](#install-from-npm) or verify the `2.0.0-rc.2` candidate from a checkout. See the [release notes](v2-release-notes.md) before upgrading.
 
 ## Try the packages from a checkout
 
@@ -31,12 +31,12 @@ Install the same version across components. Follow the links for individual pack
 | [`@cmd-hub/ui-telegram`](../plugins/ui/telegram/README.md) | Telegram bot, guided workflows and payment integration |
 | [`@cmd-hub/ui-web`](../plugins/ui/web/README.md) | Browser UI and Telegram-backed sign-in |
 
-For an application with a hub, node and both UIs, start in an empty project directory.
+For an application with a hub, node and both UIs, start in an empty project directory. The example resolves the `next` tag once and pins every component to that version. To select a specific candidate after publication, replace the `set` line with `set -l sdk_version 2.0.0-rc.2`.
 
 ```fish
 pnpm init
-set -l version 2.0.0-rc.1
-pnpm add --save-exact @cmd-hub/common@$version @cmd-hub/transport@$version @cmd-hub/core@$version @cmd-hub/node@$version @cmd-hub/storage-mongo@$version @cmd-hub/ui-telegram@$version @cmd-hub/ui-web@$version reflect-metadata@0.2 zod@3
+set -l sdk_version (pnpm view @cmd-hub/common@next version)
+pnpm add --save-exact @cmd-hub/common@$sdk_version @cmd-hub/transport@$sdk_version @cmd-hub/core@$sdk_version @cmd-hub/node@$sdk_version @cmd-hub/storage-mongo@$sdk_version @cmd-hub/ui-telegram@$sdk_version @cmd-hub/ui-web@$sdk_version reflect-metadata@0.2 zod@3
 pnpm add -D typescript@5.9 @types/node@24
 ```
 
