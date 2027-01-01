@@ -201,4 +201,10 @@ The [SDK guide](../../sdk.md) and [release notes](../../v2-release-notes.md) des
 - Six deliberately damaged web archives were rejected for missing types, a missing browser page, a missing entry point, an extra environment file, a private key marker or an inconsistent internal version. A temporary loopback registry served all seven local archives to exercise the published consumer path without overrides.
 - The workspace build, 638 tests, package coverage thresholds, dependency checks and all nine local smoke checks passed. There was no live Telegram or payment test in this step.
 
-**Open release decisions.** The npm client had no authenticated owner and anonymous lookups for the seven package names returned HTTP 404. Confirm control of the scope, package visibility, version and tag before publication. No registry changes were made. Run the published consumer check again against the intended registry after separate publication approval and before stable promotion.
+## SDK documentation candidate, 2027-01-01
+
+[Release PR #14](https://github.com/yolona-oss/cmd-hub/pull/14) shipped as `2.0.0-rc.1` on npm. The isolated published consumer passed. npm assigned both `latest` and `next` to that first release and rejected removal of `latest`. Six packages lacked a README. [PR #15](https://github.com/yolona-oss/cmd-hub/pull/15) added the missing guides, expanded the core example and made READMEs mandatory in the archive check.
+
+The `2.0.0-rc.2` candidate builds on `dev` at `e56a03e`. The workspace build, 638 tests, coverage thresholds, dependency checks and nine local smoke checks passed. The seven archives passed the isolated consumer check and offline npm publication dry runs. Comparing their contents with the npm-verified first release found only README and version changes. The Fish installation example also passed against the published `next` packages. Telegram and payment checks used local simulations.
+
+After review and separate publication approval, verify the published candidate in a clean consumer and check both distribution tags for each package. Stable promotion remains a separate decision.
