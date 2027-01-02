@@ -44,5 +44,5 @@ Look for `Telegram release smoke passed`. The test sends typed commands through 
 ## Contribute and upgrade
 
 - [Contributor guide](contributing/README.md) · [Coverage thresholds](contributing/coverage.md) · [SDK publication](contributing/publishing.md)
-- [v2.0.0 release notes](releases/v2.0.0.md) · [Verification results and live testing limits](releases/verification.md)
+- [Changelog](../CHANGELOG.md) · [v2.0.0 release notes](releases/v2.0.0.md) · [Verification results and live testing limits](releases/verification.md)
 - [Roadmap](roadmap.md)

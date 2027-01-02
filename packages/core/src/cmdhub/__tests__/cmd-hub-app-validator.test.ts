@@ -69,13 +69,93 @@ function provideStorageCaps(reg: ICapabilityRegistry): void {
     reg.provide(CAP_PendingDeleteRepo, {} as never)
 }
 
-it('collects UI startup options before attaching a UI or starting its services', async () => {
+it.each(['use', 'useUI'] as const)('collects UI options and configuration through %s before starting services', async method => {
     const startupOptions = { compact: { type: 'boolean' } } as const
     const ui = Object.assign(new StubUI([]), { startupOptions })
-    const hub = new CmdHubApp({ inlineConfig: { stubui: {} }, arguments: { argv: ['--compact'] } }).useUI(ui)
+    const hub = new CmdHubApp({ inlineConfig: { stubui: { extra: 'ignored' } }, arguments: { argv: ['--compact'] } })
+    hub[method](ui)
     await hub.loadConfig()
     expect(readArguments(hub, startupOptions)).toEqual({ compact: true })
+    expect(hub.config.stubui).toEqual({})
+    expect(hub.UIs).toEqual([ui])
     expect(ui.isRunning()).toBe(false)
+})
+
+it('rejects missing UI dependencies before attaching, then releases providers', async () => {
+    const onAppAttach = jest.fn()
+    const onAppDetach = jest.fn()
+    const cleanup = jest.fn()
+    const ui = Object.assign(new StubUI([]), { requires: [CAP_FAKE], onAppAttach, onAppDetach })
+    const hub = new CmdHubApp({ name: 'hub-missing-ui-cap', inlineConfig: { stubui: {} } })
+        .use(() => cleanup).use(ui)
+    provideStorageCaps(hub)
+    await expect(hub.start()).rejects.toThrow(/stub.*test.cmdHubFake/)
+    expect(onAppAttach).not.toHaveBeenCalled()
+    expect(onAppDetach).not.toHaveBeenCalled()
+    expect(cleanup).toHaveBeenCalledTimes(1)
+})
+
+it('detaches an attached UI before providers even when the dispatcher fails validation', async () => {
+    const events: string[] = []
+    const ui = Object.assign(new StubUI([{ name: 'ping', requires: [CAP_FAKE] }]), {
+        requires: [CAP_ManagerRepo],
+        onAppDetach() { events.push('detach') },
+    })
+    const hub = new CmdHubApp({ name: 'hub-failed-validation', inlineConfig: { stubui: {} } })
+        .use(() => () => { events.push('uninstall') }).use(ui)
+    provideStorageCaps(hub)
+    await expect(hub.start()).rejects.toThrow(CapabilityValidationError)
+    await hub.terminate()
+    expect(events).toEqual(['detach', 'uninstall'])
+})
+
+it('waits for an in-flight UI attachment before stopping, without starting the UI', async () => {
+    let entered!: () => void
+    const attaching = new Promise<void>(resolve => { entered = resolve })
+    let finish!: () => void
+    const attached = new Promise<void>(resolve => { finish = resolve })
+    const onAppDetach = jest.fn()
+    const run = jest.fn()
+    const ui = Object.assign(new StubUI([]), {
+        async onAppAttach() { entered(); await attached }, onAppDetach, run,
+    })
+    const hub = new CmdHubApp({ name: 'hub-stop-attach', inlineConfig: { stubui: {} } }).use(ui)
+    provideStorageCaps(hub)
+    const running = hub.start()
+    await attaching
+    const stopping = hub.terminate()
+    finish()
+    await Promise.all([running, stopping])
+    expect(run).not.toHaveBeenCalled()
+    expect(onAppDetach).toHaveBeenCalledTimes(1)
+})
+
+it('stops a UI whose run waits for termination, then detaches it before releasing providers', async () => {
+    const events: string[] = []
+    let started!: () => void
+    let release!: () => void
+    const ready = new Promise<void>(resolve => { started = resolve })
+    const stopped = new Promise<void>(resolve => { release = resolve })
+    class BlockingUI extends StubUI {
+        override async run() {
+            await super.run()
+            started()
+            await stopped
+        }
+        override async terminate() {
+            events.push('stop')
+            await super.terminate()
+            release()
+        }
+        onAppDetach() { events.push('detach') }
+    }
+    const hub = new CmdHubApp({ name: 'hub-blocking-ui', inlineConfig: { stubui: {} } })
+        .use(() => () => { events.push('uninstall') }).use(new BlockingUI([]))
+    provideStorageCaps(hub)
+    const running = hub.start()
+    await ready
+    await Promise.all([hub.terminate(), running])
+    expect(events).toEqual(['stop', 'detach', 'uninstall'])
 })
 
 it.each(['access', 'federation'])('rejects a conflicting %s schema instead of overwriting it', namespace => {

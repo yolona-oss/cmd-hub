@@ -1,5 +1,5 @@
 import { parseArgs, type ParseArgsConfig } from 'node:util'
-import type { AppLike } from './middleware-types'
+import type { AppLike, ApplicationPlugin } from './middleware-types'
 
 /** One script-owned value. Leave unrelated options to the host process. */
 export function argument(flag: string, argv: readonly string[] = process.argv.slice(2)): string | undefined {
@@ -42,7 +42,7 @@ export function readArguments<const T extends StartupOptions>(app: AppLike, opti
 /** Collect declarations before reading the configuration file or installing any middleware. */
 export function parseStartupArguments(
     settings: ApplicationArguments | boolean | undefined,
-    plugins: readonly { readonly startupOptions?: StartupOptions }[],
+    plugins: readonly ApplicationPlugin[],
 ): { startupArguments: StartupValues; configPath?: string } {
     const config = typeof settings === 'object' ? settings : {}
     const groups = plugins.flatMap(({ startupOptions }) => startupOptions ? [startupOptions] : [])

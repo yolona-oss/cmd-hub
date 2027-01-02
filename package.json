@@ -15,6 +15,7 @@
         "focus": "bash scripts/focus.sh",
         "reset": "bash scripts/reset.sh",
         "check:sdk": "node scripts/check-sdk.mjs",
+        "sync:sdk-version": "node scripts/sync-sdk-version.mjs",
         "check:deps": "bash scripts/check-deps.sh"
     },
     "devDependencies": {

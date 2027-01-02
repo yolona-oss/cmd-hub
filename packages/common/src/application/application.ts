@@ -6,12 +6,12 @@ import { LockManager } from './lock-manager'
 import { WithInit } from '../types/with-init'
 import type { IRunnable } from '../types/runnable'
 import { Phase } from './phase'
-import { parseStartupArguments, type ApplicationArguments, type StartupOptions, type StartupValues } from './arguments'
+import { parseStartupArguments, type ApplicationArguments, type StartupValues } from './arguments'
 import { main_config_path } from '../constants/path'
 import {
     IAppMiddleware,
     AppMiddleware,
-    AppLike,
+    ApplicationPlugin,
     ConfigContributor,
     isConfigContributor,
 } from './middleware-types'
@@ -161,20 +161,12 @@ export abstract class Application<Cfg = unknown>
 
     use(mw: AppMiddleware): this {
         if (typeof mw === 'function') {
-            const fnMw: IAppMiddleware = {
+            let cleanup: void | (() => void | Promise<void>)
+            this._middlewares.push({
                 phase: Phase.Infrastructure,
-                install: async (app: AppLike) => {
-                    const maybeTeardown = await mw(app)
-                    if (typeof maybeTeardown === 'function') {
-                        ;(fnMw as IAppMiddleware & { _teardown?: () => unknown })._teardown = maybeTeardown
-                    }
-                },
-                uninstall: async () => {
-                    const t = (fnMw as IAppMiddleware & { _teardown?: () => Promise<void> | void })._teardown
-                    if (typeof t === 'function') await t()
-                },
-            }
-            this._middlewares.push(fnMw)
+                install: async app => { cleanup = await mw(app) },
+                uninstall: () => cleanup?.(),
+            })
         } else {
             this._middlewares.push(mw)
         }
@@ -184,11 +176,12 @@ export abstract class Application<Cfg = unknown>
     /** Validate the same configuration as Initialize without starting any services. */
     async loadConfig(): Promise<Cfg> {
         if (this._isInited) return this.config
-        const { startupArguments, configPath } = parseStartupArguments(this.opts.arguments, this._argumentContributors())
+        const plugins = this._applicationPlugins()
+        const { startupArguments, configPath } = parseStartupArguments(this.opts.arguments, plugins)
         if (configPath !== undefined && this.opts.inlineConfig !== undefined) {
             throw new Error('Cannot combine --config with inlineConfig')
         }
-        const mergedSchema = this._buildMergedSchema()
+        const mergedSchema = this._buildMergedSchema(plugins)
         let raw: unknown
         if (this.opts.inlineConfig !== undefined) {
             raw = this.opts.inlineConfig
@@ -258,22 +251,10 @@ export abstract class Application<Cfg = unknown>
 
         try {
             await this._installMiddlewares()
-        } catch (e) {
-            try { await this._uninstallInstalled() } catch { /* swallow */ }
-            try { this.lockManager.cleanupAll() } catch { /* swallow */ }
-            if (this._sigHandler) {
-                process.removeListener("SIGINT", this._sigHandler)
-                process.removeListener("SIGTERM", this._sigHandler)
-                this._sigHandler = null
-            }
-            throw e
-        }
-
-        try {
             this._validateRegisteredCommands()
         } catch (e) {
-            try { await this._uninstallInstalled() } catch { /* swallow */ }
-            try { this.lockManager.cleanupAll() } catch { /* swallow */ }
+            await this._uninstallInstalled()
+            this.lockManager.cleanupAll()
             if (this._sigHandler) {
                 process.removeListener("SIGINT", this._sigHandler)
                 process.removeListener("SIGTERM", this._sigHandler)
@@ -409,6 +390,7 @@ export abstract class Application<Cfg = unknown>
         this._installedMiddlewares = []
         log.info(`Application "${this.id}": installing ${sorted.length} middleware(s)`)
         for (const mw of sorted) {
+            this._checkPluginRequirements(mw, mw.name ?? mw.constructor.name)
             log.debug(`Application "${this.id}": install ${mw.name ?? '(anon)'} @ phase ${mw.phase}`)
             await mw.install(this)
             this._installedMiddlewares.push(mw)
@@ -431,7 +413,14 @@ export abstract class Application<Cfg = unknown>
         }
     }
 
-    protected _argumentContributors(): readonly { readonly startupOptions?: StartupOptions }[] {
+    protected _checkPluginRequirements(plugin: ApplicationPlugin, name: string): void {
+        const missing = plugin.requires?.filter(key => this.get(key) === undefined)
+        if (missing?.length) {
+            throw new Error(`Application "${this.id}": plugin "${name}" requires ${missing.join(', ')}. Install a provider before this plugin.`)
+        }
+    }
+
+    protected _applicationPlugins(): readonly ApplicationPlugin[] {
         return this._middlewares
     }
 
@@ -446,12 +435,12 @@ export abstract class Application<Cfg = unknown>
         return []
     }
 
-    private _buildMergedSchema(): z.ZodType<unknown> {
+    private _buildMergedSchema(plugins: readonly ApplicationPlugin[]): z.ZodType<unknown> {
         const base = this.opts.baseSchema
         this.validatedSchemas.clear()
         const contributors: ConfigContributor[] = []
-        for (const mw of this._middlewares) {
-            if (isConfigContributor(mw)) contributors.push(mw)
+        for (const plugin of plugins) {
+            if (isConfigContributor(plugin)) contributors.push(plugin)
         }
         contributors.push(...this._collectSubclassContributors())
         if (!(base instanceof z.ZodObject)) {

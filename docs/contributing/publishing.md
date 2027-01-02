@@ -4,6 +4,10 @@
 
 Run these checks on the reviewed release commit with Node.js 24 and pnpm 10.33.0. Use the [SDK guide](../sdk.md) for installing the released packages in an application.
 
+## Keep SDK versions aligned
+
+Set the SDK version in [the common package manifest](../../packages/common/package.json) and run `pnpm run sync:sdk-version` from the root. This updates the seven package manifests, publication channels and existing version exports. Review the diff and update the [changelog](../../CHANGELOG.md) in the same PR. This command runs locally and creates no Git or registry tags.
+
 ## Verify the archives
 
 From the repository root, with Git, Bash and tar available, run the following in Fish.

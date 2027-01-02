@@ -1,5 +1,6 @@
 import { CAP_ManagerRepo, Phase, readArguments, requireCap, type IAppMiddleware } from '@cmd-hub/common'
 import type { CmdHubApp } from '@cmd-hub/core'
+import { CAP_CmdNodeRegistry, CAP_GrpcBoundAddress } from '@cmd-hub/transport'
 import type { DemoConfig } from '../hub/config'
 import { identityFile } from '../shared/node-identity'
 import { launchNode } from './launcher'
@@ -8,6 +9,7 @@ import { provisionNode } from './provision'
 export class SalesWorker implements IAppMiddleware {
     readonly name = 'SalesWorker'
     readonly phase = Phase.Services
+    readonly requires = [CAP_ManagerRepo, CAP_CmdNodeRegistry, CAP_GrpcBoundAddress]
     readonly startupOptions = { 'hub-only': { type: 'boolean', default: false } } as const
     private stop?: () => Promise<void>
 

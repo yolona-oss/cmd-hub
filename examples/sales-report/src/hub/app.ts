@@ -23,4 +23,4 @@ export const hub = new CmdHubApp<DemoConfig>({
     .use(new CmdNodeClientMiddleware())
     .use(new NodeFederationMiddleware())
     .use(new SalesWorker())
-    .useUI(telegram)
+    .use(telegram)

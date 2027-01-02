@@ -6,26 +6,27 @@ Write a service once. Choose how people reach it, where it stores data and how y
 
 ## Keep setup visible
 
-Give each process one application instance. Read the setup from top to bottom to see its dependencies and which commands or interfaces it exposes. These snippets show the workspace API. For published 2.0.0, use the [tutorial](../tutorial/README.md).
+Give each process one application instance. Read the setup from top to bottom to see its dependencies and which commands or interfaces it exposes. These snippets show the 2.1.0 workspace API. For published 2.0.0, use the [tutorial](../tutorial/README.md).
 
 The hub owns storage, access, routing and the user interface. This example accepts compatible commands from connected nodes in merge mode. Use an [explicit catalog](access.md#choose-a-catalog-mode) to limit the set of commands.
 
 ```ts
 import 'reflect-metadata'
 import { CmdHubApp, CmdNodeClientMiddleware, GrpcServerMiddleware } from '@cmd-hub/core'
-import { MongoStorageMiddleware } from '@cmd-hub/storage-mongo'
+import { GridFsStorageMiddleware, MongoStorageMiddleware } from '@cmd-hub/storage-mongo'
 import { TelegramUI } from '@cmd-hub/ui-telegram'
 
 const hub = new CmdHubApp({ arguments: true, commandCatalog: { mode: 'merge' } })
     .use(new MongoStorageMiddleware())
+    .use(new GridFsStorageMiddleware())
     .use(new GrpcServerMiddleware())
     .use(new CmdNodeClientMiddleware())
-    .useUI(new TelegramUI())
+    .use(new TelegramUI())
 
 void hub.start()
 ```
 
-The node owns execution. Here `commands` is the application's list of service classes and one-shot commands.
+The gRPC server needs both a node repository and a file backend. MongoDB storage provides the repository, and GridFS supplies the backend. The node owns execution. Here `commands` is the application's list of service classes and one-shot commands.
 
 ```ts
 import 'reflect-metadata'
@@ -74,9 +75,41 @@ export class ReportSettings {
 
 Register `.use(new ReportSettings())` on the process that needs it and add `"reports": { "locale": "en" }` to that process's configuration. Use [startup options](../reference/startup-arguments.md#let-a-plugin-own-a-flag) for choices that apply to one launch.
 
+## Declare dependencies and cleanup
+
+The hub accepts middleware and interfaces through `use()`. The existing `useUI()` entry point also works. Use `useCommand()` or `useCommands()` for node handlers. An interface's own `use()` registers extensions for that interface.
+
+Both middleware and UIs can contribute a configuration section, [startup options](../reference/startup-arguments.md) and a list of required local capabilities. A consumer of the report settings could look like this.
+
+```ts
+import { Phase, requireCap, type AppLike } from '@cmd-hub/common'
+import { CAP_ReportLocale } from './report-settings'
+
+export class ReportWorker {
+    readonly name = 'ReportWorker'
+    readonly phase = Phase.Services
+    readonly requires = [CAP_ReportLocale]
+
+    install(app: AppLike) {
+        const locale = requireCap(app, CAP_ReportLocale)
+        console.log('Report language', locale)
+    }
+}
+```
+
+The application checks each requirement immediately before installation or UI attachment. A missing capability reports the consumer and the missing keys. Middleware runs in [phase order](README.md#compose-an-application), then in registration order within a phase. A required provider must be installed earlier. Use `app.get(key)` for optional integrations. Keep remote worker requirements in `federationRequires`.
+
+With `app.start()`, a failed startup unwinds completed work. On shutdown the hub stops running UIs, calls `onAppDetach(app)` on attached UIs in reverse order, then uninstalls middleware in reverse installation order. If a plugin throws partway through its own installation or attachment, it must clean up anything it opened before throwing. For embedded use, call `app.terminate()` in a `finally` block.
+
+## Check plugin compatibility
+
+- Document the tested SDK versions, required configuration, startup options, capabilities, phase and external services. Import contracts from public packages.
+- Test missing configuration, missing or late providers and shutdown after partial startup. Start two application instances to check that options and resources stay separate.
+- Exercise the same service with the old and new implementations. Check access decisions, outputs and error handling. For wire changes, also run a peer that lacks the new capability.
+
 ## Change an integration
 
-**Interfaces.** Attach Telegram, web or a local CLI through `useUI`. The workspace CLI adapter currently takes a dispatcher, as in `new CLIUI(new CmdDispatcher<CLIContext>())`. Keep chat-specific menus and buttons in the adapter. A service can emit shared messages and declare requirements for features such as file input. Test routing with each target UI and its access policy. The local CLI uses a trusted local principal.
+**Interfaces.** Attach Telegram, web or a local CLI through `hub.use()`. The workspace CLI adapter currently takes a dispatcher, as in `new CLIUI(new CmdDispatcher<CLIContext>())`. Keep chat-specific menus and buttons in the adapter. A service can emit shared messages and declare requirements for features such as file input. Test routing with each target UI and its access policy. The local CLI uses a trusted local principal.
 
 **Payments.** The hub controls purchases, prices and payouts. A node may report a billable checkpoint. Keep payment credentials on the hub.
 
