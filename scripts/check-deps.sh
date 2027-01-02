@@ -8,7 +8,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 if [[ -n "${CHECK_DEPS_DIRS:-}" ]]; then
     read -r -a dirs <<< "$CHECK_DEPS_DIRS"
 else
-    dirs=(packages/* plugins/storage/* plugins/ui/*)
+    dirs=(packages/* plugins/storage/* plugins/ui/* examples/sales-report tests/integration/*)
 fi
 
 errf=$(mktemp)

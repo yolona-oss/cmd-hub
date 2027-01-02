@@ -1,3 +1,4 @@
+import { commandCatalog, commands } from '@cmd-hub/sales-report-demo'
 import { strict as assert } from 'node:assert'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { FileHandle, IHandleResult } from '@cmd-hub/common'
@@ -6,8 +7,6 @@ import { BillingPaymentIntake, CAP_OperatorAutoPayout, TestPaymentProvider, type
 import type { CmdRegistrable } from '@cmd-hub/node'
 import { CAP_CmdNodeRegistry, CAP_ManifestAggregator } from '@cmd-hub/transport'
 import { narrowToMongo } from '@cmd-hub/storage-mongo'
-import { applicationProfile } from '../hub/catalog'
-import { commands } from '../node/commands'
 import { telegramWorkflows } from './telegram-workflows'
 import { fundOperatorRun, verifyProviders } from './provider-reconciliation'
 import { BaseCommandService, CmdOneShot, CmdService, CmdServiceData, GlobalServiceArgs, GlobalServiceIntercom } from '@cmd-hub/common'
@@ -271,7 +270,7 @@ const federation: StagingSuite = {
 const reportBot: StagingSuite = {
     reportBot: true,
     commands,
-    commandCatalog: applicationProfile.commandCatalog,
+    commandCatalog,
     async smoke({ hub, invoke, managerId, nextFile, output }) {
         assert.ok(managerId)
         const accountId = accountPrincipalKey({ id: managerId })
@@ -337,7 +336,7 @@ const reportBot: StagingSuite = {
 
 const telegramRelease: StagingSuite = {
     reportBot: true,
-    commandCatalog: applicationProfile.commandCatalog,
+    commandCatalog,
     commands: [
         ...commands, ...telegramWorkflows.commands,
         // Force pagination with ordinary eligible commands on a single local node.

@@ -68,6 +68,11 @@ function provideStorageCaps(reg: ICapabilityRegistry): void {
     reg.provide(CAP_PendingDeleteRepo, {} as never)
 }
 
+it.each(['access', 'federation'])('rejects a conflicting %s schema instead of overwriting it', namespace => {
+    const baseSchema = z.object({ [namespace]: z.string() })
+    expect(() => new CmdHubApp({ baseSchema })).toThrow(`"${namespace}" is already declared by CmdHubApp`)
+})
+
 describe('CmdHubApp run-time capability validator', () => {
     function mkApp(name: string, ui: StubUI): CmdHubApp {
         const app = new CmdHubApp({

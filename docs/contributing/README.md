@@ -26,7 +26,9 @@ Tests and smoke scenarios open local ports for MongoDB and gRPC. A cold cache ma
 | Accounts, sessions, ledger, migrations and GridFS | [MongoDB storage](../../plugins/storage/mongo) |
 | User interfaces | [Telegram](../../plugins/ui/telegram) · [web](../../plugins/ui/web) · [local CLI](../../plugins/ui/cli) |
 | Certificate and registry commands | [provisioning CLI](../../packages/cli) |
-| Starter app, simulated providers and smoke cases | [Telegram example](../../examples/telegram/README.md) |
+| Runnable lessons | [Tutorial](../tutorial/README.md) |
+| Sales Report Bot | [Demo](../../examples/sales-report/README.md) |
+| Simulated providers and smoke cases | [Telegram integration](../../tests/integration/telegram/README.md) |
 
 Use package imports across workspaces. Keep app-specific handlers and credentials in the host application. When changing a wire contract, edit the [proto sources](../../packages/transport/src/grpc/protos) and regenerate the bindings with `pnpm --filter @cmd-hub/transport run gen-proto`. Check behavior with a peer that lacks the new capability.
 

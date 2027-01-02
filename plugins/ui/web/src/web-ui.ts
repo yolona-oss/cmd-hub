@@ -91,13 +91,14 @@ export class WebUI extends BaseUI<WebContext> {
     private app: express.Express
     private server: http.Server
     private io: SocketIOServer
-    private port: number
+    private port?: number
     private isActive = false
     private sockets = new Map<string, AuthenticatedSocket>()
     private userSockets = new Map<string, Set<string>>()
 
     readonly namespace = 'web'
     readonly schema = z.object({
+        port: z.number().int().min(0).max(65535).optional(),
         origin: z.string().url().refine(value => {
             const url = new URL(value)
             return url.protocol === 'https:' && url.origin === value
@@ -119,8 +120,8 @@ export class WebUI extends BaseUI<WebContext> {
 
 
     constructor(
-        port: number,
-        public readonly dispatcher: CmdDispatcher<WebContext>,
+        port?: number,
+        public readonly dispatcher = new CmdDispatcher<WebContext>(),
     ) {
         super()
         this.port = port
@@ -143,6 +144,11 @@ export class WebUI extends BaseUI<WebContext> {
         this.yookassaNotifications = app.get(CAP_YooKassaNotifications)
         this.attachReposFromApp(app)
         const cfg = readConfigSlice(app, this)
+        if (cfg.port !== undefined && this.port !== undefined && this.port !== cfg.port) {
+            throw new Error('WebUI constructor port conflicts with web.port')
+        }
+        this.port = cfg.port ?? this.port
+        if (this.port === undefined) throw new Error('WebUI requires web.port')
         const telegram = (app.config as { telegram?: { botToken?: string } }).telegram
         const botToken = cfg.botToken ?? telegram?.botToken
         if (!botToken) throw new Error('WebUI requires web.botToken or telegram.botToken')
@@ -150,6 +156,10 @@ export class WebUI extends BaseUI<WebContext> {
             throw new Error('WebUI and TelegramUI must use the same bot')
         }
         this.loginConfig = { origin: cfg.origin, botUsername: cfg.botUsername, botToken }
+        if (!this.dispatcher.isInitialized()) {
+            await this.dispatcherSetupPlugins()
+            this.dispatcher.done()
+        }
         // Plan A: text-mode renderers identical to CLI. The Plan B
         // browser-side React runtime will register a richer renderer
         // that emits `{component, props}` JSON and let the browser dispatch

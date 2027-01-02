@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) · [Provisioning](../node-deployment.md) · [Billing](billing.md)
 
-Basic node registration works independently of federation. Install `NodeFederationMiddleware` from `@cmd-hub/core` on the hub to resolve operators and configure managed service sessions. Operator settlement also needs the billing ledger. See the [example hub](../../examples/telegram/src/hub/app.ts).
+Basic node registration works independently of federation. Install `NodeFederationMiddleware` from `@cmd-hub/core` on the hub to resolve operators and configure managed service sessions. Operator settlement also needs the billing ledger. See the [example hub](../../examples/sales-report/src/hub/app.ts).
 
 ## Assign an operator
 
@@ -12,7 +12,7 @@ Basic node registration works independently of federation. Install `NodeFederati
 
 ## Share service state
 
-Use `federation.managedSessions` to give a service selected fields from the account and session layers. For example, the [starter profile](../../examples/telegram/src/hub/catalog.ts) persists the counter value and gives the export service run-local state only.
+Use `federation.managedSessions` to give a service selected fields from the account and session layers. For example, the [demo configuration](../../examples/sales-report/config.example.json) persists the counter value and gives the export service run-local state only.
 
 ```json
 {
@@ -43,10 +43,10 @@ The [federation settings](../../packages/core/src/middleware/node-federation-mid
 
 ## Payouts and recovery
 
-**Manual payout is the default.** Automatic processing requires `federation.automaticPayouts`, an application-provided `CAP_OperatorTransferProvider` and compatible recipient settings. Review the [example adapter and route configuration](../../examples/telegram/README.md#operator-payouts). The example supports domestic Russian RUB payouts using card tokens or wallet numbers. Other countries need a provider advertising those routes.
+**Manual payout is the default.** Automatic processing requires `federation.automaticPayouts`, an application-provided `CAP_OperatorTransferProvider` and compatible recipient settings. Review the [example adapter and route configuration](../../examples/sales-report/README.md#operator-payouts). The example supports domestic Russian RUB payouts using card tokens or wallet numbers. Other countries need a provider advertising those routes.
 
 The operator previews a preference with `/my_payout` and saves it with `/my_payout_confirm` in private chat. A positive cap limits each automatic transfer. Balances above it stay available for manual payment. The default `opaqueOnly` policy filters out identifiers such as wallet numbers.
 
 Each transfer reserves approved statements under a durable ID. A timeout or pending response leaves the reservation open. Reconcile with the original provider and ID. **Do not pay the same statements manually while the outcome is uncertain.** A confirmed rejection releases the statements and resets the recipient configuration to manual. Disabling automatic processing stops new transfers. Reconcile outstanding reservations separately.
 
-Run `pnpm --filter @cmd-hub/telegram-example run smoke --suite node-federation` after building to exercise simulated settlement. The [sandbox check](../../examples/telegram/README.md#sandbox-verification) requires separate test credentials. Review the [release evidence](../releases/verification.md#outgoing-payout-sandbox) before planning live checks.
+Run `pnpm --filter @cmd-hub/telegram-example run smoke --suite node-federation` after building to exercise simulated settlement. The [sandbox check](../../tests/integration/telegram/README.md#sandbox-verification) requires separate test credentials. Review the [release evidence](../releases/verification.md#outgoing-payout-sandbox) before planning live checks.

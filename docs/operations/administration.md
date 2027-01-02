@@ -17,7 +17,7 @@ Set the master allowlist in the hub configuration. Replace the sample ID with a 
 }
 ```
 
-The Telegram starter reads top-level `masterTelegramIds` and also requires these accounts in `testerTelegramIds`. Shared administrative commands require an audit repository. MongoDB storage provides one by default.
+The sales demo also requires these accounts in `telegram.privateChatUserIds`. Shared administrative commands require an audit repository. MongoDB storage provides one by default.
 
 ## Checking availability
 

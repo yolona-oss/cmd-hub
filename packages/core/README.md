@@ -38,7 +38,9 @@ Run `node hub.cjs`. Expect `example.ping`. This checks the catalog locally. Disp
 
 ## Start a hub
 
-Follow the [hub setup](https://github.com/yolona-oss/cmd-hub/blob/main/examples/telegram/src/hub/app.ts) to add storage, gRPC and a UI before calling `await hub.Initialize()` and `await hub.run()`. Call `await hub.terminate()` on shutdown.
+Attach storage, gRPC and a UI to the same `CmdHubApp` instance. With the 2.0.0 packages above, call `await hub.Initialize()` and `await hub.run()`. Call `await hub.terminate()` on shutdown.
+
+The [workspace example](https://github.com/yolona-oss/cmd-hub/blob/main/examples/sales-report/src/hub/app.ts) uses the newer [application lifecycle](https://github.com/yolona-oss/cmd-hub/blob/main/docs/architecture/README.md#configuration-and-shutdown). Its entry point calls `await hub.start()` to handle startup and shutdown together.
 
 | Package | Use |
 | --- | --- |
@@ -50,7 +52,7 @@ Follow the [hub setup](https://github.com/yolona-oss/cmd-hub/blob/main/examples/
 | `@cmd-hub/ui-telegram` | Attach Telegram and configure guided flows. |
 | `@cmd-hub/ui-web` | Serve the web interface with Telegram-backed login. |
 
-The [SDK installation guide](https://github.com/yolona-oss/cmd-hub/blob/main/docs/sdk.md) includes a typed command and local verification steps. See the [Telegram example](https://github.com/yolona-oss/cmd-hub/tree/main/examples/telegram) for separate hub and node entry points. Its loopback settings are for development. Configure mTLS for production. Billing and federation are opt-in.
+The [SDK installation guide](https://github.com/yolona-oss/cmd-hub/blob/main/docs/sdk.md) includes a typed command and local verification steps. See the [Sales Report Bot](https://github.com/yolona-oss/cmd-hub/tree/main/examples/sales-report) for separate hub and node entry points. Its loopback settings are for development. Configure mTLS for production. Billing and federation are opt-in.
 
 Before starting v2.0.0 on v1 data, follow the [identity migration and rollback runbook](https://github.com/yolona-oss/cmd-hub/blob/main/docs/identity-migration.md).
 

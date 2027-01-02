@@ -28,11 +28,12 @@ it('binds Widget login to a browser attempt and revokes sessions on logout or ba
         findById: jest.fn(async () => record),
     }
     const app = {
-        config: { web: { origin, botUsername: 'TestBot', botToken: token } },
+        config: { web: { port: 0, origin, botUsername: 'TestBot', botToken: token } },
         get: (key: string) => key === 'common.managerRepo' ? repo : {},
     } as unknown as AppLike
-    const ui = new WebUI(0, new CmdDispatcher<WebContext>())
+    const ui = new WebUI()
     await ui.onAppAttach(app)
+    expect(ui.dispatcher.isInitialized()).toBe(true)
     await ui.run()
     try {
         const { port } = ((ui as unknown as { server: Server }).server.address() as AddressInfo)
@@ -97,4 +98,12 @@ it.each([false, true])('exposes the YooKassa webhook only when enabled (%s)', as
     } finally {
         await ui.terminate()
     }
+})
+
+it('rejects a conflicting constructor port', async () => {
+    const app = {
+        config: { web: { port: 8080, origin, botUsername: 'TestBot', botToken: token } },
+        get: () => ({}),
+    } as unknown as AppLike
+    await expect(new WebUI(3000).onAppAttach(app)).rejects.toThrow('web.port')
 })

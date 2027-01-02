@@ -4,7 +4,11 @@ A **hub** accepts commands from Telegram or the web, checks permissions and choo
 
 ## Run a local command
 
-Use Node.js 24 and pnpm 10.33.0. Run these commands from the repository root in Fish. The first run may download a MongoDB binary. The test needs free loopback ports and uses simulated Telegram updates.
+Follow the [eight-step tutorial](tutorial/README.md) to print a greeting, bind arguments, inspect a manifest and check a catalog. The first four steps need only Node.js 24 and pnpm 10.33.0. Continue with the [Reading Time Bot](tutorial/telegram.md) and [Text File Bot](tutorial/text-file-bot.md).
+
+### Run a local integration check
+
+To exercise a hub and a worker from a checkout, run these commands from the repository root in Fish. The first run may download a MongoDB binary. The test needs free loopback ports and uses simulated Telegram updates.
 
 ```fish
 pnpm install --frozen-lockfile
@@ -12,7 +16,7 @@ pnpm --filter @cmd-hub/telegram-example... run build
 pnpm --filter @cmd-hub/telegram-example run smoke --suite telegram-release
 ```
 
-Look for `Telegram release smoke passed`. The test sends typed commands through the dispatcher, checks a master's availability pages, denies a regular user administrative access and runs two independent counters. To interact with the app yourself, [start the example with a dedicated Telegram bot](../examples/telegram/README.md#start-the-application).
+Look for `Telegram release smoke passed`. The test sends typed commands through the dispatcher, checks a master's availability pages, denies a regular user administrative access and runs two independent counters. To interact with the app yourself, [start the Sales Report Bot](../examples/sales-report/README.md#start-the-application).
 
 ## Build with the SDK
 

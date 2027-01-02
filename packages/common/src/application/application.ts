@@ -6,6 +6,7 @@ import { LockManager } from './lock-manager'
 import { WithInit } from '../types/with-init'
 import type { IRunnable } from '../types/runnable'
 import { Phase } from './phase'
+import { main_config_path } from '../constants/path'
 import {
     IAppMiddleware,
     AppMiddleware,
@@ -38,12 +39,14 @@ import {
 import { registerBuiltinBuilders } from '../ui-message/register-builtins'
 
 export interface ApplicationOptions<Cfg> {
-    /** JSON config file path; ignored when `inlineConfig` is set. */
-    configPath: string
+    /** Defaults to ./config.json. Inline configuration always takes precedence. */
+    configPath?: string
     /** Middleware/subclass config contributors are merged into this as top-level keys. */
     baseSchema: z.ZodType<unknown>
     /** When set, bypasses file loading and is fed through schema validation directly. */
     inlineConfig?: Cfg
+    /** Check application-specific constraints after all configuration contributors have run. */
+    validateConfig?(config: Cfg): void
     /** App id; used for the lock file name. */
     name?: string
 }
@@ -58,6 +61,11 @@ export abstract class Application<Cfg = unknown>
      *  SIGTERM in the same tick) await the same promise rather than each
      *  running their own teardown. */
     private _terminating: Promise<void> | null = null
+    private initializing?: Promise<void>
+    private readonly validatedSchemas = new Map<string, Set<ConfigContributor['schema']>>()
+    private resolveStopped!: () => void
+    /** Resolves after UI and middleware teardown, including on SIGINT/SIGTERM. */
+    readonly stopped = new Promise<void>(resolve => { this.resolveStopped = resolve })
     public readonly id: string
     private _config!: Cfg
     public get config(): Cfg {
@@ -166,33 +174,51 @@ export abstract class Application<Cfg = unknown>
         return this
     }
 
+    /** Validate the same configuration as Initialize without starting any services. */
+    async loadConfig(): Promise<Cfg> {
+        if (this._isInited) return this.config
+        const mergedSchema = this._buildMergedSchema()
+        let raw: unknown
+        if (this.opts.inlineConfig !== undefined) {
+            raw = this.opts.inlineConfig
+        } else {
+            const path = this.opts.configPath ?? main_config_path
+            let text: string
+            try {
+                text = await fs.readFile(path, 'utf8')
+            } catch (e) {
+                throw new Error(`cannot read config at ${path}: ${(e as Error).message}`)
+            }
+            try {
+                raw = JSON.parse(text)
+            } catch {
+                throw new Error(`invalid JSON in ${path}`)
+            }
+        }
+        const parsed = mergedSchema.parse(raw) as Cfg
+        this.opts.validateConfig?.(parsed)
+        this._config = parsed
+        return this.config
+    }
+
+    validatedSlice({ namespace, schema }: ConfigContributor): { value: unknown } | undefined {
+        const schemas = this.validatedSchemas.get(namespace)
+        if (!schemas?.has(schema)) return undefined
+        const value = (this.config as Record<string, unknown>)[namespace]
+        if (schemas.size === 1 || !(schema instanceof z.ZodObject)) return { value }
+
+        // A shared namespace contains fields from several contributors. Project
+        // each one's keys without running the field transforms a second time.
+        const fields = Object.entries(value as Record<string, unknown>)
+        return { value: Object.fromEntries(fields.filter(([key]) => Object.hasOwn(schema.shape, key))) }
+    }
+
     async Initialize(): Promise<void> {
         if (this._isInited) {
             throw new Error('Application already initialized')
         }
         log.info(`Application "${this.id}": Initialize() begin`)
-
-        const mergedSchema = this._buildMergedSchema()
-
-        let raw: unknown
-        if (this.opts.inlineConfig !== undefined) {
-            raw = this.opts.inlineConfig
-        } else {
-            let text: string
-            try {
-                text = await fs.readFile(this.opts.configPath, 'utf8')
-            } catch (e) {
-                throw new Error(`cannot read config at ${this.opts.configPath}: ${(e as Error).message}`)
-            }
-            try {
-                raw = JSON.parse(text)
-            } catch (e) {
-                throw new Error(`invalid JSON in ${this.opts.configPath}: ${(e as Error).message}`)
-            }
-        }
-
-        const parsed = mergedSchema.parse(raw) as Cfg
-        this._config = parsed
+        const parsed = await this.loadConfig()
 
         // Subclass-contributed `log` namespace overrides env-var bootstrap defaults.
         interface LogSlice { log?: { level?: string; toFile?: boolean } }
@@ -293,25 +319,48 @@ export abstract class Application<Cfg = unknown>
 
     abstract run(): Promise<void>
 
+    /** Process entry point. Embedded callers can still initialize and run separately. */
+    async start(): Promise<void> {
+        if (this._isRunning || this._isInited || this._terminating) {
+            throw new Error('Application already started or stopped')
+        }
+        this._isRunning = true
+        try {
+            this.initializing = this.Initialize()
+            await this.initializing
+            if (!this._terminating) await this.run()
+            await this.stopped
+        } finally {
+            await this.terminate()
+        }
+    }
+
+    /** Stop subclass-owned consumers before uninstalling their providers. */
+    protected async onTerminate(): Promise<void> {}
+
     async terminate(): Promise<void> {
         if (this._terminating) {
             return this._terminating
         }
         this._terminating = (async () => {
-            await this._uninstallInstalled()
-
-            log.info("Application::terminate() cleanup lock files...")
-            this.lockManager.cleanupAll()
-
-            if (this._sigHandler) {
-                process.removeListener("SIGINT", this._sigHandler)
-                process.removeListener("SIGTERM", this._sigHandler)
-                this._sigHandler = null
+            // A stop during startup must also unwind the middleware currently installing.
+            await this.initializing?.catch(() => undefined)
+            try {
+                await this.onTerminate()
+            } finally {
+                await this._uninstallInstalled()
+                log.info('Application::terminate() cleanup lock files...')
+                this.lockManager.cleanupAll()
+                if (this._sigHandler) {
+                    process.removeListener('SIGINT', this._sigHandler)
+                    process.removeListener('SIGTERM', this._sigHandler)
+                    this._sigHandler = null
+                }
+                this._isRunning = false
+                this._isInited = false
+                this.setUninitialized()
+                this.resolveStopped()
             }
-
-            this._isRunning = false
-            this._isInited = false
-            this.setUninitialized()
         })()
         return this._terminating
     }
@@ -383,13 +432,16 @@ export abstract class Application<Cfg = unknown>
 
     private _buildMergedSchema(): z.ZodType<unknown> {
         const base = this.opts.baseSchema
-        if (!(base instanceof z.ZodObject)) return base
-
+        this.validatedSchemas.clear()
         const contributors: ConfigContributor[] = []
         for (const mw of this._middlewares) {
             if (isConfigContributor(mw)) contributors.push(mw)
         }
         contributors.push(...this._collectSubclassContributors())
+        if (!(base instanceof z.ZodObject)) {
+            if (contributors.length) throw new Error('Use a Zod object for baseSchema when registering config contributors')
+            return base
+        }
 
         const namespaceSchemas = new Map<string, z.AnyZodObject>()
         for (const c of contributors) {
@@ -397,6 +449,9 @@ export abstract class Application<Cfg = unknown>
                 throw new Error(`contributor "${c.namespace}" schema must be a ZodObject`)
             }
             const incoming = c.schema as z.AnyZodObject
+            const schemas = this.validatedSchemas.get(c.namespace) ?? new Set<ConfigContributor['schema']>()
+            schemas.add(c.schema)
+            this.validatedSchemas.set(c.namespace, schemas)
             const existing = namespaceSchemas.get(c.namespace)
             if (!existing) {
                 namespaceSchemas.set(c.namespace, incoming)
@@ -417,7 +472,11 @@ export abstract class Application<Cfg = unknown>
 
         let merged: z.AnyZodObject = base as z.AnyZodObject
         for (const [ns, schema] of namespaceSchemas) {
+            if (Object.hasOwn(base.shape, ns)) throw new Error(`config namespace collision: "${ns}" is already declared in baseSchema`)
             merged = merged.extend({ [ns]: schema })
+        }
+        for (const [namespace, schema] of Object.entries(base.shape)) {
+            if (schema instanceof z.ZodType) this.validatedSchemas.set(namespace, new Set([schema]))
         }
         return merged
     }

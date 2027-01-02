@@ -1,3 +1,4 @@
+import type { ConfigRegistry } from '../../config-registry'
 import { DashboardRegistry, type IDashboardRegistry } from './dashboard/dashboard-registry'
 export type { IDashboardRegistry } from './dashboard/dashboard-registry'
 import 'reflect-metadata'
@@ -126,6 +127,7 @@ export class CmdDispatcher<UIContextType extends BaseUIContext> extends WithInit
     /** Null in bootstrap-only tests that never attach a node. */
     private _remoteInvoker: RemoteCmdInvoker | null = null
     private _manifestAggregator: DispatcherAggregator | null = null
+    configRegistry?: ConfigRegistry
     private catalog?: CommandCatalog
     private accessResolver?: AccessResolver
     private _nodeClient: { configReload?(nodeId: string, moduleName: string): Promise<void> } | null = null

@@ -42,7 +42,7 @@ env MONGO_URL=mongodb://127.0.0.1:27017/cmdhub_demo node storage.cjs
 
 Expect `Managers: 0` on an empty database. The middleware uses the default Mongoose connection. Run one connected application per process.
 
-See the [hub example](https://github.com/yolona-oss/cmd-hub/blob/main/examples/telegram/src/hub/app.ts) for `GridFsStorageMiddleware` and upload settings. Enable `storage.billingLedger` only with a transaction-capable MongoDB deployment.
+See the [hub example](https://github.com/yolona-oss/cmd-hub/blob/main/examples/sales-report/src/hub/app.ts) for `GridFsStorageMiddleware` and upload settings. Enable `storage.billingLedger` only with a transaction-capable MongoDB deployment.
 
 ## License
 

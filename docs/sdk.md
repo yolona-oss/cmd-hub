@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [Architecture](architecture/README.md) · [v2.0.0 release notes](releases/v2.0.0.md)
 
-Build a small `greet` command and call its handler in a local project. You need Node.js 24 and pnpm 10.33.0. This example uses TypeScript 5.9 with CommonJS and decorator metadata. For an end-to-end run with a hub, node and temporary database, use the [local quickstart](README.md#run-a-local-command).
+Build a small `greet` command and call its handler in a local project. You need Node.js 24 and pnpm 10.33.0. This example uses TypeScript 5.9 with CommonJS and decorator metadata. For a guided introduction, try the [tutorial](tutorial/README.md). For an end-to-end run with a hub, node and temporary database, use the [local quickstart](README.md#run-a-local-command).
 
 ## Install from npm
 
@@ -55,8 +55,8 @@ Expect `Hello, Ada!`. The direct call checks your handler. A real invocation als
 
 ## Connect the command to a hub
 
-1. Create a [node](../packages/node/README.md) and call `register(node)` before `await node.Initialize()`. The [node entry point](../examples/telegram/src/node/app.ts) shows how to install the server and registration client.
-2. On the [hub](../examples/telegram/src/hub/app.ts), use merge mode or add a [matching explicit declaration](architecture/access.md#choose-a-catalog-mode) with compatibility ID `example.greet`, major version `1` and the same argument tree. The bundled starter already defines [its own greet command](../examples/telegram/src/node/starter/greet.ts). Replace it if adapting that app.
+1. Create a [node](../packages/node/README.md) and call `register(node)` before initialization. With npm 2.0.0, use `await node.Initialize()`. The workspace uses the newer [`start()` method](architecture/README.md#configuration-and-shutdown). The [node entry point](../examples/sales-report/src/node/app.ts) shows how to install the server and registration client.
+2. On the [hub](../examples/sales-report/src/hub/app.ts), use merge mode or add a [matching explicit declaration](architecture/access.md#choose-a-catalog-mode) with compatibility ID `example.greet`, major version `1` and the same argument tree. The sales example already defines [its own greet command](../examples/sales-report/src/node/starter/greet.ts). Replace it if adapting that app.
 3. [Provision the node](node-deployment.md) and start both applications. Send `/greet name=Ada` from an authorized account. If it is unavailable, [check the provider list](operations/administration.md#checking-availability).
 
 For a longer task with pause, resume and saved progress, follow the [counter service](architecture/commands.md).

@@ -68,7 +68,7 @@ export { MessageLifecycleManager } from './ui/message-lifecycle'
 export type { MessageType } from './ui/message-lifecycle'
 
 // Config registry
-export { ConfigRegistry } from './config-registry'
+export { CAP_ConfigRegistry, ConfigRegistry } from './config-registry'
 export type { ConfigModuleDef } from './config-registry'
 
 // Calibration callback (used by UIs wiring the /calibrate flow)

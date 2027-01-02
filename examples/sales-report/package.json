@@ -1,5 +1,5 @@
 {
-    "name": "@cmd-hub/telegram-example",
+    "name": "@cmd-hub/sales-report-demo",
     "version": "0.0.0",
     "private": true,
     "scripts": {
@@ -7,8 +7,7 @@
         "start": "node build/src/hub/index.js",
         "start:hub": "node build/src/hub/index.js --hub-only",
         "start:node": "node build/src/node/index.js",
-        "banner": "node build/src/hub/banner.js",
-        "smoke": "node build/src/staging/smoke.js"
+        "banner": "node build/src/hub/banner.js"
     },
     "dependencies": {
         "@cmd-hub/common": "workspace:*",
@@ -22,7 +21,8 @@
     },
     "devDependencies": {
         "@types/node": "^20.0.0",
-        "mongodb-memory-server": "^10.4.3",
         "typescript": "^5.7.3"
-    }
+    },
+    "main": "./build/src/index.js",
+    "types": "./build/src/index.d.ts"
 }

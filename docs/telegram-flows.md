@@ -1,12 +1,16 @@
 # Telegram guided flows
 
-[Documentation](README.md) · [Telegram setup](../plugins/ui/telegram/README.md) · [Runnable example](../examples/telegram/README.md)
+[Documentation](README.md) · [Telegram setup](../plugins/ui/telegram/README.md) · [Runnable example](../examples/sales-report/README.md)
 
 Start with [catalog labels](#catalog-labels-and-sections) and [field checks on Review](#advisory-field-checks-on-review). Add [link handling](#paste-a-link-to-open-a-form), [file inputs](#accept-documents-in-a-generated-form) or a [custom flow](#custom-flows) when your command needs them.
 
 In a private chat, `/start` and `/menu` open the Telegram Home screen. The default Tools menu builds a form from the selected command's current argument tree. It fills in eligible saved values and defaults, asks for missing required values, and shows a review before submitting. Review buttons edit individual fields. Settings lists every field, including optional and nested ones.
 
 A field with fixed choices or a boolean type uses buttons. Choice lists with more than 12 entries offer search. A text or number field accepts a typed value and may also offer a suggested value. Successful guided replies are removed from the chat when Telegram permits deletion.
+
+## Application settings
+
+In this checkout, attach `new TelegramUI()` to `CmdHubApp` and configure the bot once under `telegram`. Set `telegram.testEnvironment` for a Telegram test bot. To restrict private chat access, provide a nonempty `telegram.privateChatUserIds` array of numeric ID strings. Omit the list for normal bot access. The sales example requires the list and checks it against the configured operator and master IDs.
 
 ## Empty-chat welcome banner
 
@@ -209,4 +213,4 @@ Use a staging bot, a test account, and a node that advertises input document sup
 4. Open an active job and return to the menu. Check that the progress panel updates and the final reply arrives separately.
 5. Test the native picker used by the app. Check that Telegram dismisses the temporary keyboard after an answer or Back.
 
-For a local test without credentials, use the [release checklist](../examples/telegram/README.md#local-telegram-release-checklist). See [billing](operations/billing.md) for priced forms and [administration](operations/administration.md) for master commands.
+For a local test without credentials, use the [release checklist](../tests/integration/telegram/README.md#local-telegram-release-checklist). See [billing](operations/billing.md) for priced forms and [administration](operations/administration.md) for master commands.

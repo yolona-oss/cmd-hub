@@ -39,13 +39,14 @@ export const ConfigCommand: BuiltInCommand = {
     description: "View or edit app configuration",
     args: ConfigArgs,
     invokable: async function(this: CmdDispatcher<any>, args: CmdArgumentProxy, ctx, ui) {
+        const registry = this.configRegistry ?? ConfigRegistry
         const moduleName = args.getPos(1) ?? args.get('module')
         const key = args.getPos(2) ?? args.get('key')
         const value = args.getPos(3) ?? args.get('value')
 
         if (!moduleName) {
             // List all config modules
-            const modules = ConfigRegistry.list()
+            const modules = registry.list()
             if (modules.length === 0) {
                 await ctx.reply(`${UiUnicodeSymbols.info} No config modules registered.`)
                 return
@@ -53,8 +54,8 @@ export const ConfigCommand: BuiltInCommand = {
 
             let text = `${UiUnicodeSymbols.gear} Config modules:\n`
             for (const name of modules) {
-                const mod = ConfigRegistry.getModule(name)
-                const fields = await ConfigRegistry.describe(name)
+                const mod = registry.getModule(name)
+                const fields = await registry.describe(name)
                 text += ` ${UiUnicodeSymbols.arrowRight} ${name} [${mod?.scope ?? '?'}] (${fields.length} fields)\n`
             }
             text += `\nUse /config <module> to view, /config <module> <key> <value> to set.`
@@ -62,7 +63,7 @@ export const ConfigCommand: BuiltInCommand = {
             return
         }
 
-        if (!ConfigRegistry.has(moduleName)) {
+        if (!registry.has(moduleName)) {
             await ctx.reply(`${UiUnicodeSymbols.error} Unknown config module "${moduleName}". Use /config to list modules.`)
             return
         }
@@ -72,9 +73,13 @@ export const ConfigCommand: BuiltInCommand = {
                 await ctx.reply(`${UiUnicodeSymbols.error} Admin access required to modify config`)
                 return
             }
-            const mod = ConfigRegistry.getModule(moduleName)
+            const mod = registry.getModule(moduleName)
+            if (mod?.scope === 'bootstrap' && this.configRegistry) {
+                await ctx.reply('Change bootstrap settings at the application source and restart.')
+                return
+            }
             const userId = String(ctx.manager!.userId)
-            await ConfigRegistry.set(moduleName, key, value, mod?.scope === 'user' ? userId : undefined)
+            await registry.set(moduleName, key, value, mod?.scope === 'user' ? userId : undefined)
             const target = mod?.scope === 'bootstrap' ? 'config.json' : 'MongoDB'
             await ctx.reply(`${UiUnicodeSymbols.success} Updated ${moduleName}.${key} (saved to ${target})`)
 
@@ -92,7 +97,7 @@ export const ConfigCommand: BuiltInCommand = {
 
         // Show module config
         const userId = String(ctx.manager!.userId)
-        const fields = await ConfigRegistry.describe(moduleName, userId)
+        const fields = await registry.describe(moduleName, userId)
         if (fields.length === 0) {
             await ctx.reply(`${UiUnicodeSymbols.info} Module "${moduleName}" has no config fields.`)
             return

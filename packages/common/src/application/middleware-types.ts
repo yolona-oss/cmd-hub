@@ -9,6 +9,7 @@ import type { AppManifestSnapshot } from './manifest'
  */
 export interface AppLike extends ICapabilityRegistry {
     readonly config: unknown
+    validatedSlice?(contributor: ConfigContributor): { value: unknown } | undefined
     /** Read-only wiring snapshot. Useful for middlewares that introspect the
      *  registered cap set (e.g. `FederationCapsMiddleware` auto-fills its
      *  `supported` list from this). */
@@ -51,9 +52,8 @@ export function isConfigContributor(x: unknown): x is ConfigContributor {
  *         cfg.url // fully typed from the contributor's own zod schema
  *     }
  *
- * The function re-validates the slice through the contributor's own schema
- * so zod's defaults/transforms land consistently even if the merged schema
- * was widened elsewhere.
+ * The application already ran registered transforms. Parse only for
+ * standalone hosts or a schema that was not part of the merged config.
  */
 export function readConfigSlice<C extends ConfigContributor>(
     app: AppLike,
@@ -66,6 +66,8 @@ export function readConfigSlice<C extends ConfigContributor>(
             `"${contributor.namespace}" (got ${typeof rawConfig})`,
         )
     }
+    const validated = app.validatedSlice?.(contributor)
+    if (validated) return validated.value as z.infer<C['schema']>
     const slice = (rawConfig as Record<string, unknown>)[contributor.namespace]
     return contributor.schema.parse(slice) as z.infer<C['schema']>
 }
