@@ -6,10 +6,10 @@ import {
     CAP_SystemConfigRepo,
     CAP_UserConfigRepo,
 } from '@cmd-hub/common'
-import { ConfigRegistry } from '../config-registry'
+import { CAP_ConfigRegistry, ConfigRegistry } from '../config-registry'
 
 /**
- * Wires the static `ConfigRegistry` to the live system/user-config repos and
+ * Wires this application’s `ConfigRegistry` to the live system/user-config repos and
  * seeds first-run defaults for every registered non-bootstrap module. Runs
  * after the storage middleware (Phase.Storage + 2) so the repos are already
  * published.
@@ -27,7 +27,15 @@ export class ConfigBootMiddleware implements IAppMiddleware {
             app, CAP_UserConfigRepo,
             'ConfigBootMiddleware needs a storage middleware that provides CAP_SystemConfigRepo + CAP_UserConfigRepo before it',
         )
-        ConfigRegistry.attachRepos(sys, user)
-        await ConfigRegistry.seedSystemDefaults()
+        const registry = new ConfigRegistry(app.config)
+        registry.attachRepos(sys, user)
+        await registry.seedSystemDefaults()
+        app.provide(CAP_ConfigRegistry, registry)
+        registry.attach()
+    }
+
+    uninstall(app: AppLike): void {
+        app.get(CAP_ConfigRegistry)?.detach()
+        app.revoke(CAP_ConfigRegistry)
     }
 }

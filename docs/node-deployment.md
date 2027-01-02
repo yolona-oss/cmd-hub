@@ -77,7 +77,7 @@ Expect `ACTIVE` next to the same ID. This means the hub can admit the node. Conn
 
 ## 4. Configure the hub
 
-Adapt the [hub composition](../examples/sales-report/src/hub/app.ts). Attach `MongoStorageMiddleware`, `GridFsStorageMiddleware`, `GrpcServerMiddleware` and `CmdNodeClientMiddleware`. Construct `new GrpcServerMiddleware()` with its default TLS behavior. Attach your UI and [catalog](architecture/access.md). Use these configuration sections in `inlineConfig` or your configuration file, replacing paths, addresses and the database URI. As in the example, use a Zod object for `baseSchema` so the hub can extend it with access and federation settings.
+Adapt the [hub composition](../examples/sales-report/src/hub/app.ts). Attach `MongoStorageMiddleware`, `GridFsStorageMiddleware`, `GrpcServerMiddleware` and `CmdNodeClientMiddleware`. Construct `new GrpcServerMiddleware()` with its default TLS behavior. Attach your UI and [catalog](architecture/access.md). Use these configuration sections in `inlineConfig` or your configuration file, replacing paths, addresses and the database URI. Use a Zod object for application-specific fields in `baseSchema`. The hub and its plugins supply the built-in sections.
 
 ```json
 {
@@ -129,7 +129,7 @@ Deliver the CA certificate and the worker's own files through a protected channe
 }
 ```
 
-Use the same node ID, name and version in the `CmdNodeApp` constructor. Install `new InvokeServerMiddleware()` and `new HubClientMiddleware()` as in the [node entry point](../examples/sales-report/src/node/app.ts), omitting its `insecure` options. Use one node certificate for both directions. If `hub.address` uses an IP, set `hub.tls.serverName` to a DNS name from the hub certificate.
+Pass the file path to `new CmdNodeApp({ configPath })`. The manifest and registration use the identity in `hub`. Omit duplicate constructor identity settings. Install `new InvokeServerMiddleware()` and `new HubClientMiddleware()` as in the [node entry point](../examples/sales-report/src/node/app.ts), omitting its `insecure` options. Use one node certificate for both directions. If `hub.address` uses an IP, set `hub.tls.serverName` to a DNS name from the hub certificate.
 
 ## 6. Verify the deployment
 

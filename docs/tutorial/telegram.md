@@ -10,47 +10,46 @@ Use a dedicated bot from BotFather, your own numeric Telegram user ID and a loca
 
 ```fish
 pnpm add --save-exact @cmd-hub/ui-telegram@2.0.0 @cmd-hub/storage-mongo@2.0.0 zod@3
-echo .env >> .gitignore
+echo config.json >> .gitignore
 ```
 
-Create a private `.env` beside `package.json`. Replace both values. Keep your token out of source control and use only one polling process per bot.
+Create a private `config.json` beside `package.json`. Set your own Telegram ID and bot token. Use a disposable database. Keep the file out of Git and run only one polling process per bot.
 
-```dotenv
-LESSON_BOT_TOKEN=replace-with-test-token
-LESSON_USER_ID=123456789
+```json
+{
+    "readerId": "123456789",
+    "storage": { "url": "mongodb://127.0.0.1:27017/cmdhub_tutorial" },
+    "telegram": { "botToken": "replace-with-test-token" }
+}
 ```
 
-Save the following startup code once. The first middleware passes through only messages and callbacks from your own private chat. Each step uses its own database so you can change the command set without sharing accounts and drafts.
+`CmdHubApp` reads the file when it initializes. The MongoDB and Telegram adapters contribute the schemas for `storage` and `telegram`. Our project adds just one setting, `readerId`. This tutorial targets the published 2.0.0 packages. The [workspace example](../../examples/sales-report/README.md) uses the newer built-in Telegram allowlist and `start()`.
 
 ```ts
 // src/start.ts
 import 'reflect-metadata'
-import { CmdDispatcher, CmdHubApp } from '@cmd-hub/core'
-import { MongoStorageMiddleware } from '@cmd-hub/storage-mongo'
-import { TelegramUI, type TgContext } from '@cmd-hub/ui-telegram'
+import type { AppLike } from '@cmd-hub/common'
+import type { CmdHubApp } from '@cmd-hub/core'
+import { TelegramUI } from '@cmd-hub/ui-telegram'
 import { z } from 'zod'
 
-export function privateChat(token: string, readerId: string, dispatcher?: CmdDispatcher<TgContext>) {
-    const telegram = new TelegramUI(token, dispatcher)
-    telegram.bot.use(async (ctx, next) => {
-        if (ctx.chat?.type === 'private' && String(ctx.from?.id) === readerId) await next()
-    })
-    return telegram
+export const settings = {
+    configPath: 'config.json',
+    baseSchema: z.object({ readerId: z.string().regex(/^[1-9]\d*$/) }),
 }
 
-export function localHub(url: string, token: string) {
-    return new CmdHubApp({
-        configPath: '', baseSchema: z.object({}),
-        inlineConfig: { storage: { url }, telegram: { botToken: token } },
-    }).use(new MongoStorageMiddleware())
+// In 2.0.0 the adapter creates the bot on attachment, before polling starts.
+export class PrivateChat extends TelegramUI {
+    override async onAppAttach(app: AppLike) {
+        await super.onAppAttach(app)
+        const { readerId } = settings.baseSchema.parse(app.config)
+        this.bot.use(async (ctx, next) => {
+            if (ctx.chat?.type === 'private' && String(ctx.from?.id) === readerId) await next()
+        })
+    }
 }
 
-type BotFactory = (token: string, readerId: string, url: string) => CmdHubApp
-
-export async function start(createBot: BotFactory, database: string) {
-    const { LESSON_BOT_TOKEN, LESSON_USER_ID } = process.env
-    if (!LESSON_BOT_TOKEN || !LESSON_USER_ID) throw new Error('Set LESSON_BOT_TOKEN and LESSON_USER_ID in .env')
-    const hub = createBot(LESSON_BOT_TOKEN, LESSON_USER_ID, `mongodb://127.0.0.1:27017/${database}`)
+export async function start(hub: CmdHubApp) {
     try {
         await hub.Initialize()
         await hub.run()
@@ -67,28 +66,29 @@ Register `hello` before the dispatcher starts. Here the handler can reply direct
 
 ```ts
 // src/chat.ts
-import { localHub, privateChat, start } from './start'
-import { CmdDispatcher } from '@cmd-hub/core'
+import { PrivateChat, settings, start } from './start'
+import { MongoStorageMiddleware } from '@cmd-hub/storage-mongo'
+import { CmdDispatcher, CmdHubApp } from '@cmd-hub/core'
 import type { TgContext } from '@cmd-hub/ui-telegram'
 
-export function createBot(token: string, readerId: string, url: string) {
-    const dispatcher = new CmdDispatcher<TgContext>()
-    dispatcher.register({
-        command: { command: 'hello', description: 'Say hello' },
-        async invokable(_args, ctx) {
-            await ctx.reply('Hello from cmd-hub!')
-        },
-    })
+const dispatcher = new CmdDispatcher<TgContext>()
+dispatcher.register({
+    command: { command: 'hello', description: 'Say hello' },
+    async invokable(_args, ctx) {
+        await ctx.reply('Hello from cmd-hub!')
+    },
+})
 
-    return localHub(url, token).useUI(privateChat(token, readerId, dispatcher))
-}
+export const hub = new CmdHubApp(settings)
+    .use(new MongoStorageMiddleware())
+    .useUI(new PrivateChat(undefined, dispatcher))
 
-if (require.main === module) void start(createBot, 'cmdhub_lesson_05')
+if (require.main === module) void start(hub)
 ```
 
 ```fish
 pnpm exec tsc
-node --env-file=.env build/chat.js
+node build/chat.js
 ```
 
 Send `/start` in a private chat, then `/hello`. Expect `Hello from cmd-hub!`. Stop with Ctrl+C before starting another step. Try adding a second command named `ping` that replies `pong`.
@@ -98,8 +98,8 @@ Send `/start` in a private chat, then `/hello`. Expect `Hello from cmd-hub!`. St
 A word count and a reading speed determine the time in minutes. Describe the fields once with `@CmdArg`. The form offers choices, and the handler checks values again because typed commands can supply arbitrary strings.
 
 ```ts
-// src/reading.ts
-import { localHub, privateChat, start } from './start'
+// src/reading-commands.ts
+import 'reflect-metadata'
 import { CmdArg } from '@cmd-hub/common'
 import { CmdDispatcher } from '@cmd-hub/core'
 import type { TgContext } from '@cmd-hub/ui-telegram'
@@ -135,17 +135,27 @@ export function readingCommands() {
 
     return dispatcher
 }
+```
 
-export function createBot(token: string, readerId: string, url: string) {
-    return localHub(url, token).useUI(privateChat(token, readerId, readingCommands()))
-}
+Attach this command to a fresh dispatcher. The hub reads the same configuration as before.
 
-if (require.main === module) void start(createBot, 'cmdhub_lesson_06')
+```ts
+// src/reading.ts
+import { PrivateChat, settings, start } from './start'
+import { CmdHubApp } from '@cmd-hub/core'
+import { MongoStorageMiddleware } from '@cmd-hub/storage-mongo'
+import { readingCommands } from './reading-commands'
+
+export const hub = new CmdHubApp(settings)
+    .use(new MongoStorageMiddleware())
+    .useUI(new PrivateChat(undefined, readingCommands()))
+
+if (require.main === module) void start(hub)
 ```
 
 ```fish
 pnpm exec tsc
-node --env-file=.env build/reading.js
+node build/reading.js
 ```
 
 Open `/start` → **Tools**, select `readtime`, enter 600 words and run the form. Now send the typed command.
@@ -163,34 +173,35 @@ People can now try a sample in one tap or estimate their own article. Both butto
 
 ```ts
 // src/reading-bot.ts
-import { localHub, privateChat, start } from './start'
-import { readingCommands } from './reading'
+import { PrivateChat, settings, start } from './start'
+import { MongoStorageMiddleware } from '@cmd-hub/storage-mongo'
+import { CmdHubApp } from '@cmd-hub/core'
+import { readingCommands } from './reading-commands'
 
-export function createBot(token: string, readerId: string, url: string) {
-    const telegram = privateChat(token, readerId, readingCommands())
-    telegram.useFlow({
-        home: 'home',
-        screens: {
-            home: {
-                text: 'Reading time · How long will your next article take?',
-                rows: [
-                    [{ kind: 'form', label: 'Estimate a reading time', command: 'readtime' }],
-                    [{ kind: 'run', label: 'Try 600 words', command: 'readtime',
-                        args: { words: { value: '600' }, speed: { value: '200' } } }],
-                ],
-            },
+const telegram = new PrivateChat(undefined, readingCommands()).useFlow({
+    home: 'home',
+    screens: {
+        home: {
+            text: 'Reading time · How long will your next article take?',
+            rows: [
+                [{ kind: 'form', label: 'Estimate a reading time', command: 'readtime' }],
+                [{ kind: 'run', label: 'Try 600 words', command: 'readtime',
+                    args: { words: { value: '600' }, speed: { value: '200' } } }],
+            ],
         },
-    })
+    },
+})
 
-    return localHub(url, token).useUI(telegram)
-}
+export const hub = new CmdHubApp(settings)
+    .use(new MongoStorageMiddleware())
+    .useUI(telegram)
 
-if (require.main === module) void start(createBot, 'cmdhub_lesson_07')
+if (require.main === module) void start(hub)
 ```
 
 ```fish
 pnpm exec tsc
-node --env-file=.env build/reading-bot.js
+node build/reading-bot.js
 ```
 
 Send `/start` and choose **Try 600 words**. Expect three minutes. Return with `/menu`, choose **Estimate a reading time** and try 601 words at 200 wpm. The result rounds up to four minutes. Run it twice, then try submitting without a word count.

@@ -1,69 +1,55 @@
-import { fork, type ChildProcess } from 'node:child_process'
+import { fork } from 'node:child_process'
 import { once } from 'node:events'
-import path from 'node:path'
-import type { CmdHubApp } from '@cmd-hub/core'
-import type { NodeLaunch } from '../node/worker'
+import { Phase, type Application } from '@cmd-hub/common'
 
-export async function withLocalHub(
-    hub: CmdHubApp,
-    prepare: () => Promise<NodeLaunch | undefined>,
-    work: (child?: ChildProcess) => Promise<void>,
-    workerPath = path.join(__dirname, '../node/worker.js'),
-): Promise<void> {
-    let child: ChildProcess | undefined
-    try {
-        await hub.Initialize()
-        const launch = await prepare()
-        if (launch) {
-            child = fork(workerPath)
-            await waitForNode(child, launch)
-        }
-        await hub.run()
-        await work(child)
-    } finally {
-        try {
-            if (child) await stopNode(child)
-        } finally {
-            await hub.terminate()
-        }
-    }
+// Only forked workers use IPC. The identity itself stays in the private node file.
+export const notifyParent = {
+    phase: Phase.UI,
+    install(node: Application) {
+        if (!process.send) return
+        if (!process.connected) throw new Error('Parent disconnected before registration.')
+        process.once('disconnect', () => void node.terminate())
+        process.send('ready')
+    },
+    uninstall() {
+        if (process.connected) process.disconnect()
+    },
 }
 
-async function waitForNode(child: ChildProcess, launch: NodeLaunch) {
+export async function launchNode(
+    hub: Application,
+    file: string,
+    entry = require.resolve('../node/index'),
+    args: string[] = [],
+) {
+    const child = fork(entry, ['--identity', file, ...args], { env: {}, execArgv: [] })
     let timer: NodeJS.Timeout | undefined
     try {
         await new Promise<void>((resolve, reject) => {
-            timer = setTimeout(() => reject(new Error('The node did not register in time.')), 20_000)
-            child.once('message', message => { if (message === 'ready') resolve() })
+            timer = setTimeout(() => reject(new Error('Worker registration timed out.')), 20_000)
             child.once('error', reject)
-            child.once('exit', () => reject(new Error('The node exited before registration.')))
-            child.send(launch, error => { if (error) reject(error) })
+            child.once('exit', () => reject(new Error('Worker exited before registration.')))
+            child.once('message', message => { if (message === 'ready') resolve() })
         })
+    } catch (error) {
+        child.kill('SIGKILL')
+        throw error
     } finally {
         clearTimeout(timer)
     }
-}
 
-async function stopNode(child: ChildProcess) {
-    if (child.exitCode !== null || child.signalCode !== null) return
-    const done = once(child, 'exit')
-    if (child.connected) child.disconnect()
-    const timer = setTimeout(() => child.kill('SIGTERM'), 4000)
-    try { await done } finally { clearTimeout(timer) }
-}
-
-export function waitForStop(child?: ChildProcess): Promise<void> {
-    return new Promise((resolve, reject) => {
-        const cleanup = () => {
-            process.off('SIGINT', stop)
-            process.off('SIGTERM', stop)
-            child?.off('exit', exit)
-        }
-        const stop = () => { cleanup(); resolve() }
-        const exit = () => { cleanup(); reject(new Error('The node exited.')) }
-        if (child && (child.exitCode !== null || child.signalCode !== null)) return exit()
-        process.once('SIGINT', stop)
-        process.once('SIGTERM', stop)
-        child?.once('exit', exit)
-    })
+    const unexpectedExit = () => {
+        console.error('Sales worker exited unexpectedly.')
+        process.exitCode = 1
+        void hub.terminate()
+    }
+    child.once('exit', unexpectedExit)
+    return async () => {
+        child.off('exit', unexpectedExit)
+        if (child.exitCode !== null || child.signalCode !== null) return
+        const done = once(child, 'exit')
+        if (child.connected) child.disconnect()
+        const timeout = setTimeout(() => child.kill('SIGKILL'), 5000)
+        try { await done } finally { clearTimeout(timeout) }
+    }
 }

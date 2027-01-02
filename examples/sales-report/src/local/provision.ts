@@ -1,42 +1,47 @@
 import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { requireCap } from '@cmd-hub/common'
-import type { CmdHubApp } from '@cmd-hub/core'
+import { requireCap, type AppLike } from '@cmd-hub/common'
 import { CAP_CmdNodeRegistry, CAP_GrpcBoundAddress } from '@cmd-hub/transport'
-import { NodeIdentity } from '../shared/node-identity'
+import { localNodeConfig } from '../shared/node-identity'
 
-export async function provisionNode(hub: CmdHubApp, owner?: string, file?: string): Promise<NodeIdentity> {
-    const registry = requireCap(hub, CAP_CmdNodeRegistry)
-    const address = requireCap(hub, CAP_GrpcBoundAddress)
-    let identity: NodeIdentity | undefined
-    if (file) {
-        try {
-            const saved = NodeIdentity.parse({ ...JSON.parse(await readFile(file, 'utf8')), address })
-            const record = await registry.get(saved.nodeId)
-            if (record) {
-                if (record.state !== 'ACTIVE') throw new Error('The saved node is not active.')
-                if ((record.operatorManagerId ?? undefined) !== owner) throw new Error('The saved node has a different owner. Use a separate database and identity file.')
-                identity = saved
-            }
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-        }
-    }
-
-    if (!identity) {
-        const fingerprint = randomBytes(32).toString('hex')
-        const { nodeId, token } = await registry.provision({
-            nodeName: 'telegram-example-node', certFingerprint: fingerprint, createdVia: 'manual', autoActivate: true, operatorManagerId: owner,
+async function savedIdentity(file: string) {
+    try {
+        const saved = JSON.parse(await readFile(file, 'utf8'))
+        // The previous demo stored the four identity fields at the top level.
+        if (saved.hub) return localNodeConfig.parse(saved).hub
+        return localNodeConfig.shape.hub.parse({
+            ...saved, nodeName: 'telegram-example-node', version: '1.0.0', certFingerprint: saved.fingerprint,
         })
-        identity = { address, nodeId, token, fingerprint }
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        return undefined
+    }
+}
+
+export async function provisionNode(app: AppLike, file: string, owner?: string) {
+    const registry = requireCap(app, CAP_CmdNodeRegistry)
+    const address = requireCap(app, CAP_GrpcBoundAddress)
+    let identity = await savedIdentity(file)
+    const record = identity && await registry.get(identity.nodeId)
+    if (identity && record) {
+        if (record.state !== 'ACTIVE') throw new Error('The saved node is not active.')
+        if ((record.operatorManagerId ?? undefined) !== owner) throw new Error('The saved node has a different owner. Use a separate database and identity file.')
+    } else {
+        const certFingerprint = randomBytes(32).toString('hex')
+        const nodeName = 'telegram-example-node'
+        const { nodeId, token } = await registry.provision({
+            nodeName, certFingerprint, createdVia: 'manual', autoActivate: true, operatorManagerId: owner,
+        })
+        identity = { address, nodeId, token, certFingerprint, nodeName, version: '1.0.0' }
     }
 
-    if (file) {
-        await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
-        const temporary = `${file}.${process.pid}.tmp`
-        await writeFile(temporary, JSON.stringify(identity), { mode: 0o600 })
-        await rename(temporary, file)
-    }
-    return identity
+    const config = localNodeConfig.parse({
+        hub: { ...identity, address },
+        invokeServer: { bindAddress: '127.0.0.1:0' },
+    })
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+    const temporary = `${file}.${process.pid}.tmp`
+    await writeFile(temporary, JSON.stringify(config, null, 4), { mode: 0o600, flag: 'wx' })
+    await rename(temporary, file)
 }

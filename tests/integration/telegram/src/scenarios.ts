@@ -1,4 +1,4 @@
-import { applicationProfile, commands } from '@cmd-hub/sales-report-demo'
+import { commandCatalog, commands } from '@cmd-hub/sales-report-demo'
 import { strict as assert } from 'node:assert'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { FileHandle, IHandleResult } from '@cmd-hub/common'
@@ -270,7 +270,7 @@ const federation: StagingSuite = {
 const reportBot: StagingSuite = {
     reportBot: true,
     commands,
-    commandCatalog: applicationProfile.commandCatalog,
+    commandCatalog,
     async smoke({ hub, invoke, managerId, nextFile, output }) {
         assert.ok(managerId)
         const accountId = accountPrincipalKey({ id: managerId })
@@ -336,7 +336,7 @@ const reportBot: StagingSuite = {
 
 const telegramRelease: StagingSuite = {
     reportBot: true,
-    commandCatalog: applicationProfile.commandCatalog,
+    commandCatalog,
     commands: [
         ...commands, ...telegramWorkflows.commands,
         // Force pagination with ordinary eligible commands on a single local node.

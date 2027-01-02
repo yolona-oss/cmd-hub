@@ -93,7 +93,7 @@ export class TelegramUI extends BaseUI<TgContext> {
     }
 
     public bot!: telegraf.Telegraf<TgContext>
-    public dispatcher!: CmdDispatcher<TgContext>
+    public dispatcher: CmdDispatcher<TgContext>
     private isActive: boolean = false
     private publisher!: CommandPublisher<TgContext>
     private historyRecorder!: HistoryRecorder
@@ -197,6 +197,8 @@ export class TelegramUI extends BaseUI<TgContext> {
     readonly namespace = 'telegram' as const
     readonly schema = z.object({
         botToken: z.string().min(1),
+        testEnvironment: z.boolean().optional(),
+        privateChatUserIds: z.array(z.string().regex(/^[1-9]\d*$/)).min(1).optional(),
         botName: z.string().min(1).default('CmdHub'),
         welcomeBanner: TelegramWelcomeBannerSchema.optional(),
         billingBatchMode: z.enum(['full', 'partial']).default('full'),
@@ -226,14 +228,45 @@ export class TelegramUI extends BaseUI<TgContext> {
         if (botToken) {
             this.bot = new telegraf.Telegraf<TgContext>(botToken, { handlerTimeout: TELEGRAF_HANDLER_TIMEOUT_MS, telegram: telegramOptions })
         }
-        if (dispatcher) {
-            this.dispatcher = dispatcher
+        this.dispatcher = dispatcher ?? new CmdDispatcher<TgContext>()
+    }
+
+    private configureBot(app: AppLike) {
+        const cfg = readConfigSlice(app, this)
+        if (this.bot) {
+            if (this.bot.telegram.token !== cfg.botToken) {
+                throw new Error('TelegramUI token conflicts with telegram.botToken')
+            }
+            if (cfg.testEnvironment !== undefined && this.bot.telegram.options.testEnv !== cfg.testEnvironment) {
+                throw new Error('TelegramUI environment conflicts with telegram.testEnvironment')
+            }
+        } else {
+            const agent = app.get(CAP_HttpAgent) as Agent | undefined
+            this.bot = new telegraf.Telegraf<TgContext>(cfg.botToken, {
+                handlerTimeout: TELEGRAF_HANDLER_TIMEOUT_MS,
+                telegram: { testEnv: cfg.testEnvironment ?? false, ...(agent ? { agent } : {}) },
+            })
         }
+        this.tgConfig = cfg
+        return cfg
+    }
+
+    /** Publish the configured description without launching polling or attaching storage. */
+    async syncWelcomeBanner(app: AppLike): Promise<void> {
+        const { welcomeBanner } = this.configureBot(app)
+        if (!welcomeBanner) throw new Error('Set telegram.welcomeBanner before publishing.')
+        await syncTelegramWelcomeBanner(this.bot.telegram, welcomeBanner)
     }
 
     async onAppAttach(app: AppLike): Promise<void> {
-        const cfg = readConfigSlice(app, this)
-        this.tgConfig = cfg
+        const cfg = this.configureBot(app)
+        if (cfg.privateChatUserIds) {
+            const allowed = new Set(cfg.privateChatUserIds)
+            this.bot.use(async (ctx, next) => {
+                if (!ctx.from || !allowed.has(String(ctx.from.id))) return
+                if (ctx.chat?.type === 'private' || ctx.preCheckoutQuery) await next()
+            })
+        }
         this.billingLedger = app.get(CAP_BillingLedger)
         this.systemConfigRepo = app.get(CAP_SystemConfigRepo)
         const draftRepo = app.get(CAP_GuidedDraftRepo)
@@ -251,17 +284,6 @@ export class TelegramUI extends BaseUI<TgContext> {
         // `text`/`code` defaults seeded at useUI() time.
         if (app instanceof CmdHubApp) {
             registerTelegramRenderers(app.uiMessageRegistryFor(this))
-        }
-        if (!this.bot) {
-            // If a ProxyMiddleware published an HTTP agent, route api.telegram.org through it.
-            const tgOpts: Partial<telegraf.Telegraf.Options<TgContext>> = {
-                handlerTimeout: TELEGRAF_HANDLER_TIMEOUT_MS,
-                ...(agent ? { telegram: { agent } } : {}),
-            }
-            this.bot = new telegraf.Telegraf<TgContext>(cfg.botToken, tgOpts)
-        }
-        if (!this.dispatcher) {
-            this.dispatcher = new CmdDispatcher<TgContext>()
         }
         this.forms = new FormProvider({
             dispatcher: this.dispatcher, config: cfg, activityRepo: this.activityRepo, inputFiles: this.inputFiles,

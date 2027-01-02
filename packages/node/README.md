@@ -42,7 +42,8 @@ Run `node node.cjs`. Expect `ping 1.0.0`. The command will run when a connected 
 
 1. Follow the [deployment guide](https://github.com/yolona-oss/cmd-hub/blob/main/docs/node-deployment.md) to provision an identity and configure mTLS in both directions. Replace the demo identity with the assigned values.
 2. Add `InvokeServerMiddleware` and `HubClientMiddleware` as in the [local node example](https://github.com/yolona-oss/cmd-hub/blob/main/examples/sales-report/src/node/app.ts). Keep its insecure settings limited to loopback tests.
-3. Register commands before `await node.Initialize()`. Confirm the hub catalog admits `ping` and the node is online, then send `/ping` from an authorized account. Call `await node.terminate()` on shutdown.
+3. Register commands on the node. With the 2.0.0 packages above, call `await node.Initialize()` and use `await node.terminate()` on shutdown. The [workspace entry point](https://github.com/yolona-oss/cmd-hub/blob/main/examples/sales-report/src/node/index.ts) uses the newer `await node.start()` to handle both.
+4. Confirm the hub catalog admits `ping` and the node is online, then send `/ping` from an authorized account.
 
 ## License
 

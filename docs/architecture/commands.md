@@ -42,4 +42,4 @@ The starter replies `Good day, Ada.` Its optional style field extends the simple
 | Reuse selected form answers | [Telegram draft allowlist](../telegram-flows.md#drafts-history-and-presets) | `counter` saves `args/steps` |
 | Resume service state on a different worker | [Hub-managed sessions](../operations/federation.md#share-service-state) | `counter` shares `state.count` |
 
-The [demo profile](../../examples/sales-report/src/hub/catalog.ts) configures the last two independently. Keeping the step count in a form does not persist the running total. Keep credentials and temporary document references out of saved answers.
+The [demo configuration](../../examples/sales-report/config.example.json) configures the last two independently. Keeping the step count in a form does not persist the running total. Keep credentials and temporary document references out of saved answers.

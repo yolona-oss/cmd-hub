@@ -38,7 +38,9 @@ Run `node hub.cjs`. Expect `example.ping`. This checks the catalog locally. Disp
 
 ## Start a hub
 
-Follow the [hub setup](https://github.com/yolona-oss/cmd-hub/blob/main/examples/sales-report/src/hub/app.ts) to add storage, gRPC and a UI before calling `await hub.Initialize()` and `await hub.run()`. Call `await hub.terminate()` on shutdown.
+Attach storage, gRPC and a UI to the same `CmdHubApp` instance. With the 2.0.0 packages above, call `await hub.Initialize()` and `await hub.run()`. Call `await hub.terminate()` on shutdown.
+
+The [workspace example](https://github.com/yolona-oss/cmd-hub/blob/main/examples/sales-report/src/hub/app.ts) uses the newer [application lifecycle](https://github.com/yolona-oss/cmd-hub/blob/main/docs/architecture/README.md#configuration-and-shutdown). Its entry point calls `await hub.start()` to handle startup and shutdown together.
 
 | Package | Use |
 | --- | --- |

@@ -55,7 +55,7 @@ Expect `Hello, Ada!`. The direct call checks your handler. A real invocation als
 
 ## Connect the command to a hub
 
-1. Create a [node](../packages/node/README.md) and call `register(node)` before `await node.Initialize()`. The [node entry point](../examples/sales-report/src/node/app.ts) shows how to install the server and registration client.
+1. Create a [node](../packages/node/README.md) and call `register(node)` before initialization. With npm 2.0.0, use `await node.Initialize()`. The workspace uses the newer [`start()` method](architecture/README.md#configuration-and-shutdown). The [node entry point](../examples/sales-report/src/node/app.ts) shows how to install the server and registration client.
 2. On the [hub](../examples/sales-report/src/hub/app.ts), use merge mode or add a [matching explicit declaration](architecture/access.md#choose-a-catalog-mode) with compatibility ID `example.greet`, major version `1` and the same argument tree. The sales example already defines [its own greet command](../examples/sales-report/src/node/starter/greet.ts). Replace it if adapting that app.
 3. [Provision the node](node-deployment.md) and start both applications. Send `/greet name=Ada` from an authorized account. If it is unavailable, [check the provider list](operations/administration.md#checking-availability).
 

@@ -12,7 +12,7 @@ Basic node registration works independently of federation. Install `NodeFederati
 
 ## Share service state
 
-Use `federation.managedSessions` to give a service selected fields from the account and session layers. For example, the [demo profile](../../examples/sales-report/src/hub/catalog.ts) persists the counter value and gives the export service run-local state only.
+Use `federation.managedSessions` to give a service selected fields from the account and session layers. For example, the [demo configuration](../../examples/sales-report/config.example.json) persists the counter value and gives the export service run-local state only.
 
 ```json
 {

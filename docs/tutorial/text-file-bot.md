@@ -76,7 +76,7 @@ interface Connection {
 process.once('message', async ({ nodeId, token, address, fingerprint }: Connection) => {
     const identity = { nodeId, nodeName: 'text-reader', version: '1.0.0' }
     const node = new CmdNodeApp({
-        ...identity, configPath: '',
+        configPath: '',
         inlineConfig: {
             hub: { ...identity, address, token, certFingerprint: fingerprint },
             invokeServer: { bindAddress: '127.0.0.1:0' },
@@ -155,30 +155,12 @@ export function localWorker(): IAppMiddleware {
 
 The hub stages the document in GridFS. It accepts registrations and calls the worker through the node client. The operating system chooses the local ports.
 
-```ts
-// src/hub/app.ts
-import { CmdHubApp, CmdNodeClientMiddleware, GrpcServerMiddleware } from '@cmd-hub/core'
-import { GridFsStorageMiddleware, MongoStorageMiddleware } from '@cmd-hub/storage-mongo'
-import { z } from 'zod'
-import { localWorker } from './local-worker'
+Add the two listener sections to `config.json`. Keep the reader ID, token and storage URL from the last lesson.
 
-export function createHub(url: string, botToken: string) {
-    // Loopback only. Each listener gets a free port from the operating system.
-    const bindAddress = '127.0.0.1:0'
-    return new CmdHubApp({
-        name: 'text-file-hub',
-        configPath: '', baseSchema: z.object({}),
-        inlineConfig: {
-            storage: { url },
-            telegram: { botToken },
-            grpc: { bindAddress },
-            gridfs: { bindAddress, publicBaseUrl: 'http://127.0.0.1:0' },
-        },
-    }).use(new MongoStorageMiddleware())
-        .use(new GridFsStorageMiddleware())
-        .use(new GrpcServerMiddleware({ insecure: true }))
-        .use(new CmdNodeClientMiddleware())
-        .use(localWorker())
+```json
+{
+    "grpc": { "bindAddress": "127.0.0.1:0" },
+    "gridfs": { "bindAddress": "127.0.0.1:0", "publicBaseUrl": "http://127.0.0.1:0" }
 }
 ```
 
@@ -188,28 +170,35 @@ The worker advertises its field metadata. The Telegram menu needs only the comma
 
 ```ts
 // src/file-bot.ts
-import { privateChat, start } from './start'
-import { createHub } from './hub/app'
+import { PrivateChat, settings, start } from './start'
+import { CmdHubApp, CmdNodeClientMiddleware, GrpcServerMiddleware } from '@cmd-hub/core'
+import { GridFsStorageMiddleware, MongoStorageMiddleware } from '@cmd-hub/storage-mongo'
+import { localWorker } from './hub/local-worker'
 
-export function createBot(token: string, readerId: string, url: string) {
-    const telegram = privateChat(token, readerId).useFlow({
-        home: 'home',
-        screens: {
-            home: {
-                text: 'How long will it take to read? Choose a UTF-8 .txt file up to 256 KiB.',
-                rows: [[{ kind: 'form', label: 'Count words', command: 'count_words' }]],
-            },
+const telegram = new PrivateChat().useFlow({
+    home: 'home',
+    screens: {
+        home: {
+            text: 'How long will it take to read? Choose a UTF-8 .txt file up to 256 KiB.',
+            rows: [[{ kind: 'form', label: 'Count words', command: 'count_words' }]],
         },
-    })
-    return createHub(url, token).useUI(telegram)
-}
+    },
+})
 
-if (require.main === module) void start(createBot, 'cmdhub_lesson_08')
+export const hub = new CmdHubApp(settings)
+    .use(new MongoStorageMiddleware())
+    .use(new GridFsStorageMiddleware())
+    .use(new GrpcServerMiddleware({ insecure: true }))
+    .use(new CmdNodeClientMiddleware())
+    .use(localWorker())
+    .useUI(telegram)
+
+if (require.main === module) void start(hub)
 ```
 
 ```fish
 pnpm exec tsc
-node --env-file=.env build/file-bot.js
+node build/file-bot.js
 ```
 
 Send `/start`, choose **Count words**, attach `sample.txt` as a document, review and run. Expect the following result.

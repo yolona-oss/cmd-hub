@@ -1,3 +1,4 @@
+import { CAP_ConfigRegistry, ConfigRegistry } from '../config-registry'
 import { HubMaintenance } from './hub-maintenance'
 import { registerOperatorPayoutSettings } from './operator-payout-settings'
 import { CAP_OperatorAutoPayout, OperatorAutoPayout, configurePayouts } from './operator-auto-payout'
@@ -89,7 +90,8 @@ interface DispatcherForAttach {
     collectRegisteredCommands?(): { name: string; requires: readonly CapabilityKey<unknown>[] }[]
 }
 
-export interface CmdHubAppOptions<Cfg> extends ApplicationOptions<Cfg> {
+export interface CmdHubAppOptions<Cfg> extends Omit<ApplicationOptions<Cfg>, 'baseSchema'> {
+    baseSchema?: ApplicationOptions<Cfg>['baseSchema']
     commandCatalog?: CommandCatalogOptions
 }
 
@@ -108,10 +110,17 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
     private operatorTools?: OperatorTools
     readonly commandCatalog: CommandCatalog
 
-    constructor(options: CmdHubAppOptions<Cfg>) {
-        const baseSchema = options.baseSchema instanceof z.ZodObject
-            ? options.baseSchema.extend({ access: accessConfig.schema, federation: operatorSettlementSchema })
-            : options.baseSchema
+    constructor(options: CmdHubAppOptions<Cfg> = {}) {
+        const base = options.baseSchema ?? z.object({})
+        const sections = { access: accessConfig.schema, federation: operatorSettlementSchema }
+        if (base instanceof z.ZodObject) {
+            for (const [name, schema] of Object.entries(sections)) {
+                if (Object.hasOwn(base.shape, name) && base.shape[name] !== schema) {
+                    throw new Error(`config namespace collision: "${name}" is already declared by CmdHubApp`)
+                }
+            }
+        }
+        const baseSchema = base instanceof z.ZodObject ? base.extend(sections) : base
         super({ ...options, baseSchema })
         this.commandCatalog = new CommandCatalog(options.commandCatalog)
         this.provide(CAP_CommandCatalog, this.commandCatalog)
@@ -314,6 +323,7 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
             else this.operatorTools = new OperatorTools(deps)
         }
 
+        const configRegistry = this.get(CAP_ConfigRegistry) ?? new ConfigRegistry(this.config)
         // Attach every UI's dispatcher BEFORE validation, since some UIs
         // lazy-construct theirs in `onAppAttach`.
         for (const ui of this._uis) {
@@ -321,6 +331,7 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
                 await ui.onAppAttach(this)
             }
             const dispatcher = (ui as { dispatcher?: unknown }).dispatcher as DispatcherForAttach | undefined
+            if (dispatcher instanceof CmdDispatcher) dispatcher.configRegistry = configRegistry
             if (dispatcher instanceof CmdDispatcher && this.operatorTools && ['cli', 'telegram'].includes(ui.ContextType())
                 && !this.operatorDispatchers.has(dispatcher)) {
                 this.operatorTools.install(dispatcher)
@@ -457,7 +468,7 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
         if (failures.length > 0) throw new CapabilityValidationError(failures)
     }
 
-    async terminate(): Promise<void> {
+    protected override async onTerminate(): Promise<void> {
         await this.maintenance.stop()
         if (this.has(CAP_OperatorAutoPayout)) this.revoke(CAP_OperatorAutoPayout)
         if (this.get(CAP_BillingLedger)) {
@@ -480,6 +491,5 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
                 }
             } catch { /* best effort */ }
         }
-        await super.terminate()
     }
 }

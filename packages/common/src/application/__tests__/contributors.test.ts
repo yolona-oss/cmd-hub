@@ -1,6 +1,6 @@
 import { Application, type ApplicationOptions } from '../application'
 import { Phase } from '../phase'
-import { ConfigContributor, IAppMiddleware } from '../middleware-types'
+import { ConfigContributor, IAppMiddleware, readConfigSlice } from '../middleware-types'
 import { z } from 'zod'
 
 class TestApp extends Application<{ base: number; added?: { n: string }; tls?: { caCertPath: string; serverCertPath: string }; shared?: { x: string } }> {
@@ -65,10 +65,12 @@ describe('Config contributor discovery', () => {
                 tls: { caCertPath: '/ca.crt', serverCertPath: '/hub.crt' },
             },
         })
-        app.use(a); app.use(b)
+        app.use(a).use(b)
         await app.Initialize()
         expect(app.config.tls?.caCertPath).toBe('/ca.crt')
         expect(app.config.tls?.serverCertPath).toBe('/hub.crt')
+        expect(readConfigSlice(app, a)).toEqual({ caCertPath: '/ca.crt' })
+        expect(readConfigSlice(app, b)).toEqual({ serverCertPath: '/hub.crt' })
         await app.terminate()
     })
 })

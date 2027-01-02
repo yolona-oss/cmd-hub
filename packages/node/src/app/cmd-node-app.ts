@@ -205,17 +205,33 @@ export class CmdNodeApp<Cfg = unknown> extends Application<Cfg> {
     private readonly _functionCommands: Map<string, CmdOneShotSpec> = new Map()
     private _cachedManifest: NodeManifest | null = null
 
-    constructor(opts: CmdNodeAppOptions<Cfg>) {
+    constructor(opts: CmdNodeAppOptions<Cfg> = {}) {
         const baseSchema: z.ZodType<unknown> = opts.baseSchema ?? z.object({}).passthrough()
         super({
             configPath: opts.configPath,
             baseSchema,
             inlineConfig: opts.inlineConfig,
+            validateConfig: opts.validateConfig,
             name: opts.name ?? (opts.nodeId ? `cmd-node-${opts.nodeId}` : 'cmd-node'),
         })
         this._nodeIdOverride = opts.nodeId
         this._nodeNameOverride = opts.nodeName
         this._versionOverride = opts.version
+    }
+
+    override async loadConfig(): Promise<Cfg> {
+        const config = await super.loadConfig()
+        const hub = (config as HubConfigFragment | null)?.hub
+        for (const [key, override] of [
+            ['nodeId', this._nodeIdOverride],
+            ['nodeName', this._nodeNameOverride],
+            ['version', this._versionOverride],
+        ] as const) {
+            if (override !== undefined && hub?.[key] !== undefined && override !== hub[key]) {
+                throw new Error(`CmdNodeApp: constructor ${key} conflicts with hub.${key}`)
+            }
+        }
+        return config
     }
 
     get nodeId(): string {
@@ -513,9 +529,8 @@ export class CmdNodeApp<Cfg = unknown> extends Application<Cfg> {
         this.use(refresh)
     }
 
-    async run(): Promise<void> {
-        // Passive: driven by incoming gRPC streams until terminate().
-        await new Promise<void>(() => {})
+    run(): Promise<void> {
+        return this.stopped
     }
 
     async getManifest(): Promise<NodeManifest> {

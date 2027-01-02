@@ -40,15 +40,21 @@ function checkEntrypoints(root) {
             assert.equal(run.stdout.trim(), terminal[name])
         } else {
             assert.equal(run.status, 1, name)
-            assert.match(run.stderr, /Set LESSON_BOT_TOKEN and LESSON_USER_ID/)
+            assert.match(run.stderr, /cannot read config at config.json/)
         }
     }
 }
 
 async function checkBot(root, name, url) {
-    const { createBot } = local(resolve(root, 'build', name + '.js'))
+    const { hub } = local(resolve(root, 'build', name + '.js'))
     const { CAP_ManagerRepo, CAP_FileBackend, requireCap } = local('@cmd-hub/common')
-    const hub = createBot('12345:test', '12345', url)
+    const settings = page => JSON.parse(readFileSync(resolve(docs, page), 'utf8').match(/```json\n([\s\S]+?)```/)[1])
+    const config = settings('telegram.md')
+    config.storage.url = url
+    config.telegram.botToken = '12345:test'
+    config.readerId = '12345'
+    if (name === 'file-bot') Object.assign(config, settings('text-file-bot.md'))
+    writeFileSync(resolve(root, 'config.json'), JSON.stringify(config))
     const [ui] = hub.UIs
     // Attach real forms and dispatcher, with polling and outgoing Telegram calls disabled.
     ui.run = async () => {}
@@ -122,7 +128,9 @@ async function checkBot(root, name, url) {
 
 mkdirSync(resolve(import.meta.dirname, 'build'), { recursive: true })
 const root = mkdtempSync(resolve(import.meta.dirname, 'build/tutorial-'))
+const cwd = process.cwd()
 try {
+    process.chdir(root)
     compileTutorial(root)
     checkEntrypoints(root)
     const mongo = await MongoMemoryServer.create()
@@ -133,5 +141,6 @@ try {
     }
     console.log('All eight tutorial steps passed with Telegram polling disabled.')
 } finally {
+    process.chdir(cwd)
     rmSync(root, { recursive: true, force: true })
 }

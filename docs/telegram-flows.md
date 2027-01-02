@@ -8,6 +8,10 @@ In a private chat, `/start` and `/menu` open the Telegram Home screen. The defau
 
 A field with fixed choices or a boolean type uses buttons. Choice lists with more than 12 entries offer search. A text or number field accepts a typed value and may also offer a suggested value. Successful guided replies are removed from the chat when Telegram permits deletion.
 
+## Application settings
+
+In this checkout, attach `new TelegramUI()` to `CmdHubApp` and configure the bot once under `telegram`. Set `telegram.testEnvironment` for a Telegram test bot. To restrict private chat access, provide a nonempty `telegram.privateChatUserIds` array of numeric ID strings. Omit the list for normal bot access. The sales example requires the list and checks it against the configured operator and master IDs.
+
 ## Empty-chat welcome banner
 
 Set `telegram.welcomeBanner` to publish a bot description when the Telegram UI starts. Telegram displays this text in an empty private chat before the user sends `/start`. The description is stored by Telegram and can be displayed while the bot process is offline.

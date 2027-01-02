@@ -10,6 +10,8 @@ pnpm --filter @cmd-hub/telegram-example run test
 
 This private harness keeps the original `@cmd-hub/telegram-example` workspace name so existing smoke commands still work. Start the sales application with `@cmd-hub/sales-report-demo`.
 
+The [sales app check](check-demo.mjs) starts the hub and worker with temporary configuration and Telegram polling disabled. It checks invalid settings, the permissions and contents of the worker identity file, registration and shutdown on `SIGTERM`.
+
 The [lesson checks](check-lessons.mjs) compile the TypeScript directly from the [tutorial](../../../docs/tutorial/README.md), verify terminal output and dispatch commands with Telegram polling disabled. They stage test files in GridFS and invoke a real loopback worker. The default smoke check runs the sales demo worker. The other suites use a separate [scenario worker](src/worker.ts). They require no bot token or provider keys.
 
 ## Staging checks

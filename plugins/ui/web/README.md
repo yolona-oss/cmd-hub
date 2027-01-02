@@ -52,6 +52,10 @@ Run `node web.cjs`. Forward HTTPS and WebSocket traffic from the configured orig
 
 When attaching both UIs to one hub, use the same bot. You can omit `web.botToken` if `telegram.botToken` is set. See the [SDK guide](https://github.com/yolona-oss/cmd-hub/blob/main/docs/sdk.md) to add commands and the [migration runbook](https://github.com/yolona-oss/cmd-hub/blob/main/docs/identity-migration.md) before upgrading a v1 database.
 
+## Workspace configuration
+
+With the workspace SDK you can put `port: 3000` in `web` and attach `new WebUI()`. The adapter creates its dispatcher and reads the port from the hub. If you also supply the constructor port, both values must match. The installation example above uses the constructor supported by npm 2.0.0.
+
 ## License
 
 ISC

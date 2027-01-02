@@ -15,7 +15,14 @@ cp -n examples/sales-report/config.example.json examples/sales-report/config.jso
 docker compose -f examples/sales-report/compose.yaml up -d --wait
 ```
 
-Set `telegramBotToken` to a dedicated bot token and list the allowed tester IDs in `testerTelegramIds`. Add the administrator's ID to `masterTelegramIds`. To demonstrate the operator dashboard with a node already assigned, set `operatorTelegramId` to a tester's ID before the first launch.
+Edit the private `config.json` in `examples/sales-report`. Start with two settings.
+
+| Setting | Value |
+| --- | --- |
+| `telegram.botToken` | Token for a dedicated test bot |
+| `telegram.privateChatUserIds` | Your Telegram user ID as a string inside an array, such as `["123456789"]` |
+
+Optionally put an allowed ID in `access.masterTelegramIds` for administration. To assign the node to an operator, set `demo.operatorTelegramId` to an allowed ID before the first launch.
 
 ```fish
 pnpm --filter @cmd-hub/sales-report-demo run start
@@ -31,9 +38,25 @@ pnpm --filter @cmd-hub/sales-report-demo run start:hub
 pnpm --filter @cmd-hub/sales-report-demo run start:node
 ```
 
-The hub writes the local node identity to `.local/node.json`. The standalone node reads that identity without loading the Telegram token. All pnpm scripts above run in `examples/sales-report`. Pass `--config` to select another application config or `--identity` to select another node identity for `start:node`. Use a separate bot token for staging to avoid conflicting pollers.
+The [hub](src/hub/app.ts) reads `config.json` and provisions a private `.local/node.json` with only the worker's `hub` and `invokeServer` sections. Both startup modes use the [same worker](src/node/app.ts). The worker has no need for the Telegram token or database URI. Both applications handle Ctrl+C through `start()`.
 
-If you used the previous Telegram example, your ignored configuration and node identity remain in `examples/telegram/`. The demo reads files from its own directory and defaults to a separate database named `cmdhub_telegram_example_sales`. Review your previous settings before reusing them and keep the node identity paired with its original database.
+All pnpm scripts above run in `examples/sales-report`. Use `--config` on the hub or banner command to select another file. Use `--identity` with `start:node` for a separate node configuration.
+
+### Upgrade an earlier checkout
+
+Keep a backup of your private files. Compare your existing settings with [config.example.json](config.example.json). The hub expects the SDK's configuration sections. Existing files in `examples/telegram/` stay in place.
+
+| Previous entry | Current entry |
+| --- | --- |
+| `telegramBotToken`, `telegramTestEnvironment` | `telegram.botToken`, `telegram.testEnvironment` |
+| `testerTelegramIds`, `masterTelegramIds` | `telegram.privateChatUserIds`, `access.masterTelegramIds` |
+| `operatorTelegramId` | `demo.operatorTelegramId` |
+| `welcomeBanner`, `starsPackages`, `starsExcessPaymentMode` | Move these keys under `telegram` |
+| `mongoUrl` | `storage.url` |
+| `hubPort` | `grpc.bindAddress` with loopback host and port |
+| `uploadPort` | `gridfs.bindAddress` and the matching `gridfs.publicBaseUrl` |
+
+Keep the identity paired with its original database. Start the hub first. It checks the saved node's status and owner, then rewrites a recognized flat node identity in the new format. The sample database is `cmdhub_telegram_example_sales`. Use a fresh database and identity for a new bot.
 
 ## Starter commands
 
@@ -49,7 +72,9 @@ Open the command examples from the Telegram home screen. `/greet` asks for a nam
 
 ## Customize the welcome banner
 
-The demo config includes a default description and a Russian translation under `welcomeBanner`. Edit the text in your local config. The bot syncs it on startup, or you can publish it separately while the bot process is offline.
+The demo config includes a default description and a Russian translation under `telegram.welcomeBanner`. Edit it once in `config.json`. The adapter syncs changed descriptions at startup. Omit the field to leave the existing description alone.
+
+To publish while the bot is offline, run the following command. It loads the same validated hub configuration without starting the database, worker, listeners or polling.
 
 ```fish
 pnpm --filter @cmd-hub/sales-report-demo run banner
@@ -70,31 +95,40 @@ The report menus are displayed in Russian. The walkthrough below describes the a
 
 The input file is a UTF-8 CSV with the columns `period,channel,category,orders,revenue,refunds` and at least two distinct months. Use `YYYY-MM` for the period and non-negative integers for the three numeric fields. Record revenue and refunds in the same currency and units. The file size limit is 1 MiB. The export also supports the two-column `category,amount` format for simple totals by category.
 
-To try checkout in the Telegram test environment, enable `telegramTestEnvironment`, enter the test bot token, and add a package such as `"starsPackages": {"report": {"stars": 5, "credits": 10}}`. Open `/credits` in the chat. The sample config leaves the store empty. [Telegram test environment instructions](https://core.telegram.org/bots/webapps#using-bots-in-the-test-environment)
+To try checkout in the Telegram test environment, enable `telegram.testEnvironment`, enter the test bot token and add a package under `telegram` such as `"starsPackages": {"report": {"stars": 5, "credits": 10}}`. Open `/credits` in the chat. The sample config leaves the store empty. [Telegram test environment instructions](https://core.telegram.org/bots/webapps#using-bots-in-the-test-environment)
 
-If a customer pays both a delayed Stars renewal and its replacement, the first confirmed payment secures one term. The bot automatically requests a refund of the extra charge. Set `starsExcessPaymentMode` to `review` in `config.json` for manual handling. A master can check `/admin_refunds` in a private chat, verify the charge and payer with Telegram and refund through the provider. The extra charge stays visible until Telegram confirms the refund.
+If a customer pays both a delayed Stars renewal and its replacement, the first confirmed payment secures one term. The bot automatically requests a refund of the extra charge. Set `telegram.starsExcessPaymentMode` to `review` in `config.json` for manual handling. A master can check `/admin_refunds` in a private chat, verify the charge and payer with Telegram and refund through the provider. The extra charge stays visible until Telegram confirms the refund.
 
 ## Operator payouts
 
 Automatic payouts default to off. Each hub selects one transfer provider, sender country and settlement currency. Enable only the recipient countries and methods the provider advertises for that combination. The SDK rejects unsupported combinations when automatic processing starts. Incoming purchases have separate provider settings.
 
-The demo host exposes [a YooKassa adapter](src/hub/yookassa-payouts.ts) for RU to RU in RUB. Pass the adapter to `createHub` in the profile. Read the credentials in the host process and keep them out of hub configuration. Use a separate database for test payments because a successful test payout marks test statements paid.
+The demo host exposes [a YooKassa adapter](src/hub/yookassa-payouts.ts) for RU to RU in RUB. To enable it, call the following function from your startup code in `src/hub/index.ts` in place of `hub.start()`. Keep credentials in the host process. Use a separate database because a successful test payout marks test statements paid.
 
 ```ts
-const transferProvider = await yooKassaPayouts({ agentId, secretKey, mode: 'test' })
-const profile: HubProfile = {
-    billing: true,
-    transferProvider,
-    federation: {
-        automaticPayouts: false,
-        settlementCurrency: 'RUB',
-        payoutPolicy: {
-            provider: transferProvider.id,
-            senderCountry: 'RU',
-            recipients: { RU: ['card', 'wallet'] },
-            opaqueOnly: true,
-        },
-    },
+import { CAP_OperatorTransferProvider } from '@cmd-hub/common'
+import { hub } from './app'
+import { yooKassaPayouts } from './yookassa-payouts'
+
+async function startWithPayouts(agentId: string, secretKey: string) {
+    const provider = await yooKassaPayouts({ agentId, secretKey, mode: 'test' })
+    hub.provide(CAP_OperatorTransferProvider, provider)
+    await hub.start()
+}
+```
+
+Merge the following into the existing `federation` section. Replace `<provider-id>` with `provider.id`. Automatic payouts remain off until you enable them.
+
+```json
+{
+    "automaticPayouts": false,
+    "settlementCurrency": "RUB",
+    "payoutPolicy": {
+        "provider": "<provider-id>",
+        "senderCountry": "RU",
+        "recipients": { "RU": ["card", "wallet"] },
+        "opaqueOnly": true
+    }
 }
 ```
 

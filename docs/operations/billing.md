@@ -19,7 +19,7 @@ export const commandCatalog = {
 } satisfies CommandCatalogOptions
 ```
 
-See the [example profile](../../examples/sales-report/src/hub/catalog.ts) and [hub setup](../../examples/sales-report/src/hub/app.ts) for the corresponding storage flag. Keep the hub's ledger and catalog settings together when deploying. A configured price alone does not enable charging.
+See the [example catalog](../../examples/sales-report/src/hub/catalog.ts) and [hub settings](../../examples/sales-report/config.example.json) for the corresponding storage flag. Keep the hub's ledger and catalog settings together when deploying. A configured price alone does not enable charging.
 
 ## Follow a paid run
 
