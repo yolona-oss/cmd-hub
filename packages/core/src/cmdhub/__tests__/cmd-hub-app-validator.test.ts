@@ -70,12 +70,12 @@ function provideStorageCaps(reg: ICapabilityRegistry): void {
 }
 
 it.each(['use', 'useUI'] as const)('collects UI options and configuration through %s before starting services', async method => {
-    const startupOptions = { compact: { type: 'boolean' } } as const
+    const startupOptions = { compact: { type: 'boolean' }, width: z.coerce.number().int().positive() } as const
     const ui = Object.assign(new StubUI([]), { startupOptions })
-    const hub = new CmdHubApp({ inlineConfig: { stubui: { extra: 'ignored' } }, arguments: { argv: ['--compact'] } })
+    const hub = new CmdHubApp({ inlineConfig: { stubui: { extra: 'ignored' } }, arguments: { argv: ['--compact', '--width=80'] } })
     hub[method](ui)
     await hub.loadConfig()
-    expect(readArguments(hub, startupOptions)).toEqual({ compact: true })
+    expect(readArguments(hub, startupOptions)).toEqual({ compact: true, width: 80 })
     expect(hub.config.stubui).toEqual({})
     expect(hub.UIs).toEqual([ui])
     expect(ui.isRunning()).toBe(false)

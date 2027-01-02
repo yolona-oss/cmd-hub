@@ -159,7 +159,7 @@ async function smoke(name: string) {
 }
 
 async function main() {
-    const name = argument('--suite') ?? 'report-bot'
+    const name = argument('--suite', z.enum(['all', ...scenarioNames]).default('report-bot'))
     for (const scenario of name === 'all' ? scenarioNames : [name]) await smoke(scenario)
 }
 
