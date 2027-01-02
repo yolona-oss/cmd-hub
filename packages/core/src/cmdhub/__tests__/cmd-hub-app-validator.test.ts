@@ -2,6 +2,7 @@ import 'reflect-metadata'
 import { z } from 'zod'
 import {
     defineCapability,
+    readArguments,
     CapabilityValidationError,
     CAP_ManagerRepo,
     CAP_AccountRepo,
@@ -67,6 +68,15 @@ function provideStorageCaps(reg: ICapabilityRegistry): void {
     reg.provide(CAP_CmdAliasRepo, {} as never)
     reg.provide(CAP_PendingDeleteRepo, {} as never)
 }
+
+it('collects UI startup options before attaching a UI or starting its services', async () => {
+    const startupOptions = { compact: { type: 'boolean' } } as const
+    const ui = Object.assign(new StubUI([]), { startupOptions })
+    const hub = new CmdHubApp({ inlineConfig: { stubui: {} }, arguments: { argv: ['--compact'] } }).useUI(ui)
+    await hub.loadConfig()
+    expect(readArguments(hub, startupOptions)).toEqual({ compact: true })
+    expect(ui.isRunning()).toBe(false)
+})
 
 it.each(['access', 'federation'])('rejects a conflicting %s schema instead of overwriting it', namespace => {
     const baseSchema = z.object({ [namespace]: z.string() })

@@ -1,6 +1,8 @@
 # cmd-hub
 
-Build Telegram and web applications that run commands on one or more worker nodes. Define arguments once in TypeScript. The hub uses them to build forms and route requests. The node validates the arguments and runs the command.
+Write a service once in TypeScript and expose it through Telegram, the web or a local CLI. The hub checks access and routes commands. The node validates the inputs and runs your code.
+
+[Set up one application per process](docs/architecture/plugins.md). Choose your interfaces, storage and optional billing when you assemble the app. Start with an official plugin, use a compatible community plugin or write your own.
 
 **[Documentation](docs/README.md)** · [Install the SDK](docs/sdk.md) · [Tutorial](docs/tutorial/README.md) · [Examples](examples/README.md) · [v2.0.0 release notes](docs/releases/v2.0.0.md)
 

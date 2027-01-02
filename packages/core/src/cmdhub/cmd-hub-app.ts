@@ -6,6 +6,7 @@ import { z } from 'zod'
 import {
     Application,
     type ApplicationOptions,
+    type StartupOptions,
     ConfigContributor,
     isConfigContributor,
     readConfigSlice,
@@ -67,6 +68,7 @@ export interface UIFederationRequires {
 }
 
 export interface IUIWithAttach {
+    readonly startupOptions?: StartupOptions
     onAppAttach?(app: CmdHubApp<any>): void | Promise<void>
     /** Fired when a node attaches/detaches; e.g. Telegram re-pushes setMyCommands. */
     onFederationChange?(): void | Promise<void>
@@ -159,6 +161,10 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
         for (const reg of this._uiMessageRegistries.values()) {
             reg.register(plugin)
         }
+    }
+
+    protected override _argumentContributors() {
+        return [...super._argumentContributors(), ...this._uis]
     }
 
     protected _collectSubclassContributors(): ConfigContributor[] {

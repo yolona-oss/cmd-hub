@@ -38,6 +38,10 @@ Register it with `node.useCommand(require('./ping.cjs'))` before initializing a 
 
 For typed inputs, follow the [TypeScript command example](https://github.com/yolona-oss/cmd-hub/blob/main/docs/sdk.md#write-a-command). Enable `experimentalDecorators` and `emitDecoratorMetadata` and load `reflect-metadata` before decorated classes.
 
+## Startup arguments
+
+In the workspace after 2.0.0, use `argument('--suite')` in a script or register `startupOptions` on middleware. The [startup argument guide](https://github.com/yolona-oss/cmd-hub/blob/main/docs/reference/startup-arguments.md) covers typed options and injecting arguments for tests.
+
 ## License
 
 ISC

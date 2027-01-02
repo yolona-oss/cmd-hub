@@ -6,6 +6,7 @@ import { LockManager } from './lock-manager'
 import { WithInit } from '../types/with-init'
 import type { IRunnable } from '../types/runnable'
 import { Phase } from './phase'
+import { parseStartupArguments, type ApplicationArguments, type StartupOptions, type StartupValues } from './arguments'
 import { main_config_path } from '../constants/path'
 import {
     IAppMiddleware,
@@ -39,6 +40,8 @@ import {
 import { registerBuiltinBuilders } from '../ui-message/register-builtins'
 
 export interface ApplicationOptions<Cfg> {
+    /** Opt into startup arguments. Embedded applications ignore process.argv by default. */
+    arguments?: boolean | ApplicationArguments
     /** Defaults to ./config.json. Inline configuration always takes precedence. */
     configPath?: string
     /** Middleware/subclass config contributors are merged into this as top-level keys. */
@@ -67,6 +70,10 @@ export abstract class Application<Cfg = unknown>
     /** Resolves after UI and middleware teardown, including on SIGINT/SIGTERM. */
     readonly stopped = new Promise<void>(resolve => { this.resolveStopped = resolve })
     public readonly id: string
+    private _startupArguments?: StartupValues
+    get startupArguments(): StartupValues | undefined {
+        return this._startupArguments
+    }
     private _config!: Cfg
     public get config(): Cfg {
         return this._config
@@ -177,12 +184,16 @@ export abstract class Application<Cfg = unknown>
     /** Validate the same configuration as Initialize without starting any services. */
     async loadConfig(): Promise<Cfg> {
         if (this._isInited) return this.config
+        const { startupArguments, configPath } = parseStartupArguments(this.opts.arguments, this._argumentContributors())
+        if (configPath !== undefined && this.opts.inlineConfig !== undefined) {
+            throw new Error('Cannot combine --config with inlineConfig')
+        }
         const mergedSchema = this._buildMergedSchema()
         let raw: unknown
         if (this.opts.inlineConfig !== undefined) {
             raw = this.opts.inlineConfig
         } else {
-            const path = this.opts.configPath ?? main_config_path
+            const path = configPath ?? this.opts.configPath ?? main_config_path
             let text: string
             try {
                 text = await fs.readFile(path, 'utf8')
@@ -197,6 +208,7 @@ export abstract class Application<Cfg = unknown>
         }
         const parsed = mergedSchema.parse(raw) as Cfg
         this.opts.validateConfig?.(parsed)
+        this._startupArguments = startupArguments
         this._config = parsed
         return this.config
     }
@@ -417,6 +429,10 @@ export abstract class Application<Cfg = unknown>
                 }
             }
         }
+    }
+
+    protected _argumentContributors(): readonly { readonly startupOptions?: StartupOptions }[] {
+        return this._middlewares
     }
 
     /** Subclass hook — cmd-hub/cmd-node add their own ConfigContributors here. */

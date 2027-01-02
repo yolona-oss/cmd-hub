@@ -37,6 +37,8 @@ A worker can run without the hub database. A legacy service that opens its own s
 
 ## Compose an application
 
+[Build around one application](plugins.md) shows how to register official and custom plugins, connect a UI and keep service code independent of payment providers.
+
 The [hub entry point](../../examples/sales-report/src/hub/app.ts) attaches storage, a file backend, the gRPC server, a node client and optional features. The [node entry point](../../examples/sales-report/src/node/app.ts) installs the invocation server and registration client and the [worker startup script](../../examples/sales-report/src/node/index.ts) adds commands before initialization. Both examples use loopback settings. Follow [node deployment](../node-deployment.md) for networked use.
 
 Middleware provides typed capabilities through the application registry. Initialization runs in phase order from Infrastructure through Storage, Transport, BeforeServices, Services and UI. The node builds its manifest at BeforeServices. When a capability is missing, check both the installed middleware and its phase.
@@ -45,7 +47,7 @@ Middleware provides typed capabilities through the application registry. Initial
 
 The following APIs describe this checkout. The [tutorial](../tutorial/README.md) runs with published 2.0.0 packages.
 
-1. Construct one `CmdHubApp` or `CmdNodeApp` per process. Choose `configPath` (default `./config.json`) or `inlineConfig`. An inline object takes precedence over a file. Keep commands, middleware and the catalog in code.
+1. Construct one `CmdHubApp` or `CmdNodeApp` per process. Choose `configPath` (default `./config.json`) or `inlineConfig`. To accept [startup arguments](../reference/startup-arguments.md), enable `arguments: true`. An explicit `--config` replaces the default path and conflicts with `inlineConfig`. Keep commands, middleware and the catalog in code.
 2. Register middleware and UIs. They contribute their configuration schemas. Keep `baseSchema` for application fields. The hub already defines `access` and `federation`. Middleware sharing a section must declare distinct keys. Use `validateConfig` to enforce constraints across sections before listeners or storage start. See the [sales demo settings](../../examples/sales-report/config.example.json).
 3. Call `await app.start()` from a process entry point. The application loads and validates the settings, initializes providers, runs the app and waits for shutdown. `SIGINT`, `SIGTERM` and `app.terminate()` use the same teardown path. Wait for `app.stopped` to observe completion.
 4. For embedded use, call `Initialize()` and `run()` separately. Hub `run()` returns once the interfaces have started. Node `run()` resolves after shutdown. For configuration-only operations, `await app.loadConfig()` validates the file without installing middleware or starting interfaces. See the [banner command](../../examples/sales-report/src/hub/banner.ts).
