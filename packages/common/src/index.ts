@@ -1,4 +1,4 @@
-export const COMMON_VERSION = '2.0.0'
+export const COMMON_VERSION = '2.1.0'
 
 export * from './command'
 export * from './types'
@@ -10,6 +10,7 @@ export * from './constants'
 
 // Application / lock / logger
 export * from './application/application'
+export { argument, readArguments, type ApplicationArguments, type StartupOptions } from './application/arguments'
 export * from './application/phase'
 export * from './application/middleware-types'
 export * from './application/capability'

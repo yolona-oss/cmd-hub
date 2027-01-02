@@ -5,7 +5,7 @@
     "scripts": {
         "build": "tsc --build --pretty",
         "smoke": "node build/src/smoke.js",
-        "test": "node check-demo.mjs && node check-lessons.mjs"
+        "test": "node check-demo.mjs && node check-demo.mjs --hub-only && node check-lessons.mjs"
     },
     "dependencies": {
         "@cmd-hub/common": "workspace:*",

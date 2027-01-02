@@ -2,9 +2,9 @@ import 'reflect-metadata'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { argument, provisionNode, launchNode } from '@cmd-hub/sales-report-demo'
+import { provisionNode, launchNode } from '@cmd-hub/sales-report-demo'
 import { setTimeout as delay } from 'node:timers/promises'
-import { CAP_BillingLedger, CAP_OperatorStatements, CAP_OperatorTransferProvider, CAP_ManagerRepo, CmdArgumentProxy, accountPrincipalKey, argBranch, requireCap, type BaseUIContext, type FileHandle, type IUI, type ManagerRecord } from '@cmd-hub/common'
+import { CAP_BillingLedger, CAP_OperatorStatements, CAP_OperatorTransferProvider, CAP_ManagerRepo, CmdArgumentProxy, accountPrincipalKey, argBranch, argument, requireCap, type BaseUIContext, type FileHandle, type IUI, type ManagerRecord } from '@cmd-hub/common'
 import { CAP_InvocationSessionSeeder, CAP_RemoteCmdInvoker, CmdDispatcher, CmdHubApp, CmdNodeClientMiddleware, GrpcServerMiddleware, NodeFederationMiddleware } from '@cmd-hub/core'
 import { GridFsStorageMiddleware, MongoStorageMiddleware } from '@cmd-hub/storage-mongo'
 import { z } from 'zod'
@@ -105,7 +105,7 @@ async function smoke(name: string) {
                 ? await requireCap(hub, CAP_ManagerRepo).signupWithTelegram({ externalId: '12347', name: 'Staging operator' })
                 : undefined
             await provisionNode(hub, file, owner?.id)
-            stopNode = await launchNode(hub, file, worker, ['--suite', name])
+            stopNode = await launchNode(hub, file, worker, worker ? ['--suite', name] : [])
             await hub.run()
             if (suite.smoke) {
                 const manager = telegramContext && await requireCap(hub, CAP_ManagerRepo).signupWithTelegram({
@@ -159,7 +159,7 @@ async function smoke(name: string) {
 }
 
 async function main() {
-    const name = argument('--suite') ?? 'report-bot'
+    const name = argument('--suite', z.enum(['all', ...scenarioNames]).default('report-bot'))
     for (const scenario of name === 'all' ? scenarioNames : [name]) await smoke(scenario)
 }
 

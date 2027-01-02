@@ -32,6 +32,30 @@ function makeApp(name: string): TestApp {
 }
 
 describe('boot-time capability validation', () => {
+    it('checks plugin dependencies in phase order and accepts falsy values', async () => {
+        const app = makeApp('cap-plugin-pass')
+        const install = jest.fn()
+        app.use({ phase: 40, requires: [CAP_BAR], install })
+            .use({ phase: 20, install: host => host.provide(CAP_BAR, 0) })
+        await app.Initialize()
+        expect(install).toHaveBeenCalledWith(app)
+        await app.terminate()
+    })
+
+    it('identifies all missing plugin capabilities and unwinds only earlier installs', async () => {
+        const app = makeApp('cap-plugin-fail')
+        const install = jest.fn()
+        const cleanup = jest.fn()
+        const late = jest.fn()
+        app.use(() => cleanup)
+            .use({ name: 'ReportWorker', phase: 20, requires: [CAP_FOO, CAP_BAR], install })
+            .use({ phase: 40, install: late })
+        await expect(app.start()).rejects.toThrow(/ReportWorker.*test.foo, test.bar/)
+        expect(install).not.toHaveBeenCalled()
+        expect(late).not.toHaveBeenCalled()
+        expect(cleanup).toHaveBeenCalledTimes(1)
+    })
+
     it('passes when every required capability is provided', async () => {
         const app = makeApp('cap-validate-pass')
         app.registered = [

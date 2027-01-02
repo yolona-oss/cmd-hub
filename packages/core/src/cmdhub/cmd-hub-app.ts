@@ -6,8 +6,8 @@ import { z } from 'zod'
 import {
     Application,
     type ApplicationOptions,
-    ConfigContributor,
-    isConfigContributor,
+    type AppMiddleware,
+    type ApplicationPlugin,
     readConfigSlice,
     IUI,
     CapabilityKey,
@@ -66,8 +66,9 @@ export interface UIFederationRequires {
     readonly supported?: ReadonlyArray<CapabilityKey<unknown>>
 }
 
-export interface IUIWithAttach {
+export interface IUIWithAttach extends ApplicationPlugin {
     onAppAttach?(app: CmdHubApp<any>): void | Promise<void>
+    onAppDetach?(app: CmdHubApp<any>): void | Promise<void>
     /** Fired when a node attaches/detaches; e.g. Telegram re-pushes setMyCommands. */
     onFederationChange?(): void | Promise<void>
     readonly federationRequires?: UIFederationRequires
@@ -98,6 +99,10 @@ export interface CmdHubAppOptions<Cfg> extends Omit<ApplicationOptions<Cfg>, 'ba
 /** Hub-side Application with first-class UI plugins. */
 export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
     private readonly _uis: Array<IUI<any> & IUIWithAttach> = []
+    private readonly _attachedUIs: Array<IUI<any> & IUIWithAttach> = []
+    private startup?: Promise<void>
+    private startingUI?: IUI<any>
+    private stopping = false
     /** Per-UI UiMessage renderer registries, keyed by reference identity
      *  with the UI instance. Each UI gets its own registry so its
      *  `federationRequires.supported` reflects what THAT UI can render. */
@@ -124,6 +129,11 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
         super({ ...options, baseSchema })
         this.commandCatalog = new CommandCatalog(options.commandCatalog)
         this.provide(CAP_CommandCatalog, this.commandCatalog)
+    }
+
+    override use(plugin: AppMiddleware | (IUI<any> & IUIWithAttach)): this {
+        if (typeof plugin === 'function' || 'install' in plugin) return super.use(plugin)
+        return this.useUI(plugin)
     }
 
     useUI(ui: IUI<any> & IUIWithAttach): this {
@@ -161,15 +171,16 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
         }
     }
 
-    protected _collectSubclassContributors(): ConfigContributor[] {
-        const out: ConfigContributor[] = []
-        for (const ui of this._uis) {
-            if (isConfigContributor(ui)) out.push(ui)
-        }
-        return out
+    protected override _applicationPlugins(): readonly ApplicationPlugin[] {
+        return [...super._applicationPlugins(), ...this._uis]
     }
 
-    async run(): Promise<void> {
+    run(): Promise<void> {
+        if (this.stopping) return Promise.reject(new Error('Cannot start a stopped hub'))
+        return this.startup ??= this.startInterfaces()
+    }
+
+    private async startInterfaces(): Promise<void> {
         const aggregator = this.get(CAP_ManifestAggregator)
         const nodeClient = this.get(CAP_CmdNodeClient)
         let remoteInvoker = this.get(CAP_RemoteCmdInvoker)
@@ -327,9 +338,12 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
         // Attach every UI's dispatcher BEFORE validation, since some UIs
         // lazy-construct theirs in `onAppAttach`.
         for (const ui of this._uis) {
+            if (this.stopping) return
+            this._checkPluginRequirements(ui, ui.ContextType())
             if (typeof ui.onAppAttach === 'function') {
                 await ui.onAppAttach(this)
             }
+            this._attachedUIs.push(ui)
             const dispatcher = (ui as { dispatcher?: unknown }).dispatcher as DispatcherForAttach | undefined
             if (dispatcher instanceof CmdDispatcher) dispatcher.configRegistry = configRegistry
             if (dispatcher instanceof CmdDispatcher && this.operatorTools && ['cli', 'telegram'].includes(ui.ContextType())
@@ -415,8 +429,14 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
 
         log.info(`CmdHubApp: starting ${this._uis.length} UI(s)`)
         for (const ui of this._uis) {
+            if (this.stopping) return
             log.info(`CmdHubApp: starting UI "${ui.ContextType()}"`)
-            await ui.run()
+            this.startingUI = ui
+            try {
+                await ui.run()
+            } finally {
+                this.startingUI = undefined
+            }
         }
     }
 
@@ -469,6 +489,9 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
     }
 
     protected override async onTerminate(): Promise<void> {
+        this.stopping = true
+        // An active UI may keep run() pending until terminate() is called.
+        if (this.startup && !this.startingUI?.isRunning()) await Promise.allSettled([this.startup])
         await this.maintenance.stop()
         if (this.has(CAP_OperatorAutoPayout)) this.revoke(CAP_OperatorAutoPayout)
         if (this.get(CAP_BillingLedger)) {
@@ -481,15 +504,20 @@ export class CmdHubApp<Cfg = unknown> extends Application<Cfg> {
             }
         }
         for (const unsub of this._aggregatorUnsubs) {
-            try { unsub() } catch { /* best effort */ }
+            try { unsub() } catch (error) { log.error('Could not unsubscribe from manifest changes', error) }
         }
         this._aggregatorUnsubs = []
-        for (const ui of [...this._uis].reverse()) {
+        for (const ui of this._attachedUIs.splice(0).reverse()) {
             try {
-                if (ui.isRunning?.()) {
-                    await ui.terminate()
-                }
-            } catch { /* best effort */ }
+                if (ui.isRunning()) await ui.terminate()
+            } catch (error) {
+                log.error(`Could not stop UI "${ui.ContextType()}"`, error)
+            }
+            try {
+                await ui.onAppDetach?.(this)
+            } catch (error) {
+                log.error(`Could not detach UI "${ui.ContextType()}"`, error)
+            }
         }
     }
 }

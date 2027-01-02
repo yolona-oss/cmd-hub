@@ -1,6 +1,6 @@
 # cmd-hub documentation
 
-A **hub** accepts commands from Telegram or the web, checks permissions and chooses where to run them. A **node** executes commands and streams results back. Start with a local run or [install the SDK](sdk.md) in your own project.
+Write the service once and [choose plugins when you assemble the application](architecture/plugins.md). A **hub** accepts commands from Telegram, the web or a local CLI, checks permissions and chooses where to run them. A **node** executes commands and streams results back.
 
 ## Run a local command
 
@@ -23,6 +23,8 @@ Look for `Telegram release smoke passed`. The test sends typed commands through 
 | I want to… | Start here |
 | --- | --- |
 | Pick packages and write a command | [SDK installation and first command](sdk.md) |
+| Assemble a hub or node and choose or write plugins | [Application setup](architecture/plugins.md) |
+| Read a launch flag or declare plugin options | [Startup arguments](reference/startup-arguments.md) |
 | Add progress controls and resume a job | [Commands, arguments and service state](architecture/commands.md) |
 | Understand how the hub chooses a node | [Architecture](architecture/README.md) · [Catalog and access](architecture/access.md) |
 | Build a form, accept documents or save presets | [Telegram guided flows](telegram-flows.md) |
@@ -42,5 +44,5 @@ Look for `Telegram release smoke passed`. The test sends typed commands through 
 ## Contribute and upgrade
 
 - [Contributor guide](contributing/README.md) · [Coverage thresholds](contributing/coverage.md) · [SDK publication](contributing/publishing.md)
-- [v2.0.0 release notes](releases/v2.0.0.md) · [Verification results and live testing limits](releases/verification.md)
+- [Changelog](../CHANGELOG.md) · [v2.0.0 release notes](releases/v2.0.0.md) · [Verification results and live testing limits](releases/verification.md)
 - [Roadmap](roadmap.md)

@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { sdkDirectories } from './lib/sdk-packages.mjs'
 
 const args = process.argv.slice(2)
 const published = args.includes('--published')
@@ -11,10 +12,7 @@ assert(args.every(arg => ['--offline', '--published'].includes(arg)), 'Usage: pn
 assert(!(published && args.includes('--offline')), 'Published checks require registry access')
 const root = resolve(import.meta.dirname, '..')
 const json = file => JSON.parse(readFileSync(join(root, file), 'utf8'))
-const packages = [
-    'packages/common', 'packages/transport', 'packages/core', 'packages/node',
-    'plugins/storage/mongo', 'plugins/ui/telegram', 'plugins/ui/web',
-].map(dir => ({ dir, ...json(dir + '/package.json') }))
+const packages = sdkDirectories.map(dir => ({ dir, ...json(dir + '/package.json') }))
 const versions = Object.fromEntries(packages.map(pkg => [pkg.name, pkg.version]))
 assert.equal(Object.keys(versions).length, packages.length, 'Duplicate SDK package names')
 assert.equal(new Set(Object.values(versions)).size, 1, 'Expected one SDK version across all packages')

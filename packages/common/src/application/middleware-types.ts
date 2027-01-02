@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import type { Phase } from './phase'
-import type { ICapabilityRegistry } from './capability'
+import type { CapabilityKey, ICapabilityRegistry } from './capability'
 import type { AppManifestSnapshot } from './manifest'
+import type { StartupOptions, StartupValues } from './arguments'
 
 /**
  * Minimal app-like contract middlewares receive on install/uninstall.
@@ -9,6 +10,7 @@ import type { AppManifestSnapshot } from './manifest'
  */
 export interface AppLike extends ICapabilityRegistry {
     readonly config: unknown
+    readonly startupArguments?: StartupValues
     validatedSlice?(contributor: ConfigContributor): { value: unknown } | undefined
     /** Read-only wiring snapshot. Useful for middlewares that introspect the
      *  registered cap set (e.g. `FederationCapsMiddleware` auto-fills its
@@ -16,7 +18,12 @@ export interface AppLike extends ICapabilityRegistry {
     manifestSnapshot(): AppManifestSnapshot
 }
 
-export interface IAppMiddleware {
+export interface ApplicationPlugin {
+    readonly startupOptions?: StartupOptions
+    readonly requires?: readonly CapabilityKey<unknown>[]
+}
+
+export interface IAppMiddleware extends ApplicationPlugin {
     readonly name?: string
     readonly phase: Phase
     install(app: AppLike): Promise<void> | void

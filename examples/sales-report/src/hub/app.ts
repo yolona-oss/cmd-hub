@@ -3,7 +3,6 @@ import { CmdHubApp, CmdNodeClientMiddleware, GrpcServerMiddleware, NodeFederatio
 import { GridFsStorageMiddleware, MongoStorageMiddleware } from '@cmd-hub/storage-mongo'
 import { TelegramUI } from '@cmd-hub/ui-telegram'
 import { SalesWorker } from '../local/sales-worker'
-import { argument } from '../shared/cli'
 import { commandCatalog } from './catalog'
 import { demoSchema, validateLocalConfig, type DemoConfig } from './config'
 import { reportHome } from './home'
@@ -14,7 +13,7 @@ export const telegram = new TelegramUI()
 
 export const hub = new CmdHubApp<DemoConfig>({
     name: 'sales-report-hub',
-    configPath: argument('--config'),
+    arguments: true,
     baseSchema: demoSchema,
     validateConfig: validateLocalConfig,
     commandCatalog,
@@ -24,4 +23,4 @@ export const hub = new CmdHubApp<DemoConfig>({
     .use(new CmdNodeClientMiddleware())
     .use(new NodeFederationMiddleware())
     .use(new SalesWorker())
-    .useUI(telegram)
+    .use(telegram)

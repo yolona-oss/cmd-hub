@@ -40,7 +40,7 @@ pnpm --filter @cmd-hub/sales-report-demo run start:node
 
 The [hub](src/hub/app.ts) reads `config.json` and provisions a private `.local/node.json` with only the worker's `hub` and `invokeServer` sections. Both startup modes use the [same worker](src/node/app.ts). The worker has no need for the Telegram token or database URI. Both applications handle Ctrl+C through `start()`.
 
-All pnpm scripts above run in `examples/sales-report`. Use `--config` on the hub or banner command to select another file. Use `--identity` with `start:node` for a separate node configuration.
+All pnpm scripts above run in `examples/sales-report`. Use `--config` on the hub, banner or node command to select another file. The node also accepts `--identity` as an alias. The [SalesWorker plugin](src/local/sales-worker.ts) declares the `--hub-only` flag used by `start:hub`. See [startup arguments](../../docs/reference/startup-arguments.md) to add your own.
 
 ### Upgrade an earlier checkout
 
@@ -67,7 +67,7 @@ Open the command examples from the Telegram home screen. `/greet` asks for a nam
 - [src/hub](src/hub) owns the hub entry point, configuration, command catalog, and Telegram home.
 - [src/node](src/node) owns the worker entry points, command registration, and the starter and sales handlers.
 - [src/local](src/local) handles local node provisioning and process startup for both the app and smoke checks.
-- [src/shared](src/shared) holds CLI parsing and the node identity contract.
+- [src/shared](src/shared) defines the node identity contract.
 - The [integration harness](../../tests/integration/telegram/README.md) runs separate smoke scenarios with temporary storage.
 
 ## Customize the welcome banner

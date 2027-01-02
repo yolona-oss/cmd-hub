@@ -208,6 +208,7 @@ export class CmdNodeApp<Cfg = unknown> extends Application<Cfg> {
     constructor(opts: CmdNodeAppOptions<Cfg> = {}) {
         const baseSchema: z.ZodType<unknown> = opts.baseSchema ?? z.object({}).passthrough()
         super({
+            arguments: opts.arguments,
             configPath: opts.configPath,
             baseSchema,
             inlineConfig: opts.inlineConfig,
@@ -285,7 +286,7 @@ export class CmdNodeApp<Cfg = unknown> extends Application<Cfg> {
         return this
     }
 
-    useCommands(arr: CmdRegistrable[]): this {
+    useCommands(arr: readonly CmdRegistrable[]): this {
         for (const reg of arr) this.useCommand(reg)
         return this
     }
