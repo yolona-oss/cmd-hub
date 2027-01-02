@@ -19,7 +19,7 @@ export const commandCatalog = {
 } satisfies CommandCatalogOptions
 ```
 
-See the [example profile](../../examples/telegram/src/hub/catalog.ts) and [hub setup](../../examples/telegram/src/hub/app.ts) for the corresponding storage flag. Keep the hub's ledger and catalog settings together when deploying. A configured price alone does not enable charging.
+See the [example profile](../../examples/sales-report/src/hub/catalog.ts) and [hub setup](../../examples/sales-report/src/hub/app.ts) for the corresponding storage flag. Keep the hub's ledger and catalog settings together when deploying. A configured price alone does not enable charging.
 
 ## Follow a paid run
 
@@ -37,7 +37,7 @@ See the [example profile](../../examples/telegram/src/hub/catalog.ts) and [hub s
 | Promotions | Use `/redeem CODE` for a grant and `/credits CODE` for a purchase discount. A prepared checkout can hold discount capacity while payment is pending. |
 | Prepaid plans | Use `/renew` to review the next term. A price increase or currency change needs explicit approval. Archiving a plan blocks new renewal orders while preserving prepaid terms and outstanding orders. |
 
-The [Telegram walkthrough](../../examples/telegram/README.md#demo-walkthrough) shows sample credits and a paid CSV export. Keep the provider's test account, bot, callback and database separate from production.
+The [Telegram walkthrough](../../examples/sales-report/README.md#demo-walkthrough) shows sample credits and a paid CSV export. Keep the provider's test account, bot, callback and database separate from production.
 
 ## Reconcile a discrepancy
 
@@ -56,4 +56,4 @@ pnpm --filter @cmd-hub/telegram-example run smoke --suite billing-and-credits
 pnpm --filter @cmd-hub/telegram-example run smoke --suite provider-reconciliation
 ```
 
-Compare the [expected totals](../releases/verification.md#provider-reconciliation). Before rollout, repeat the [reconciliation checklist](../../examples/telegram/README.md#local-provider-reconciliation) against the intended provider's test environment, including callbacks, replay, delayed payments, refunds and renewal replacement. Keep unverified integrations disabled.
+Compare the [expected totals](../releases/verification.md#provider-reconciliation). Before rollout, repeat the [reconciliation checklist](../../tests/integration/telegram/README.md#local-provider-reconciliation) against the intended provider's test environment, including callbacks, replay, delayed payments, refunds and renewal replacement. Keep unverified integrations disabled.

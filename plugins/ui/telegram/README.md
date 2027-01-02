@@ -39,7 +39,7 @@ start().catch(async error => {
 
 Run `node bot.cjs` to start polling Telegram. Send `/start` in a private chat with the bot. Call `await hub.terminate()` during application shutdown.
 
-To try a remote command, follow the [Telegram starter](https://github.com/yolona-oss/cmd-hub/tree/main/examples/telegram) to connect a node. Its local smoke test uses simulated updates and needs no bot token. The [guided flow guide](https://github.com/yolona-oss/cmd-hub/blob/main/docs/telegram-flows.md) covers field choices, drafts and result actions.
+To try a remote command, follow the [Sales Report Bot](https://github.com/yolona-oss/cmd-hub/tree/main/examples/sales-report) to connect a node. The [tutorial](https://github.com/yolona-oss/cmd-hub/blob/main/docs/tutorial/README.md) starts with four terminal exercises that need no bot token. The [guided flow guide](https://github.com/yolona-oss/cmd-hub/blob/main/docs/telegram-flows.md) covers field choices, drafts and result actions.
 
 ## License
 

@@ -2,19 +2,15 @@
 
 [Documentation](README.md) · [Released features](releases/v2.0.0.md) · [Verification limits](releases/verification.md)
 
-**Developer Experience is the current focus. Infrastructure comes next.** Individual features have no assigned release dates.
+**Infrastructure is the next major workstream.** Individual features have no assigned release dates.
 
 ## Developer Experience
 
-Start with the [Telegram example](../examples/telegram/README.md). Separate the learning projects from the sales demo, integration tests and payment sandbox. A newcomer should be able to pick one folder, run it and change one thing to see the effect.
-
-- Begin with tiny projects that teach one or two concepts. Let readers run the first lessons without a bot token or database.
-- Give each lesson a short explanation, a runnable example, expected output and a small exercise.
-- Finish with small, complete applications that readers can copy and adapt independently.
+The [tutorial](tutorial/README.md) covers eight steps from a terminal greeting to two working Telegram bots. Keep short exercises in the guides. Reserve [examples](../examples/README.md) for larger applications and [integration tests](../tests/integration/telegram/README.md) for simulated updates and payment checks.
 
 ## Infrastructure
 
-After the examples, prioritize infrastructure work against deployment needs. For each change, identify how existing installations can adopt it and how to roll back.
+Prioritize infrastructure work against deployment needs. For each change, identify how existing installations can adopt it and how to roll back.
 
 ### Authentication and storage
 

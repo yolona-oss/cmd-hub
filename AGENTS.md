@@ -7,7 +7,7 @@ cmd-hub is a TypeScript SDK for routing Telegram, web and CLI commands through a
 - Each workspace keeps TypeScript in `src/`. Under `packages/`, `common` defines contracts, `core` runs the hub, `transport` handles gRPC, `node` executes commands and `cli` provisions nodes.
 - `plugins/storage/mongo/` implements MongoDB storage and GridFS. `plugins/ui/` contains the CLI, Telegram and web adapters.
 - Jest uses each workspace's `jest.config.js` and `src/**/__tests__/**/*.test.ts`. The shared Chalk mock lives in `packages/common/src/__mocks__/`.
-- The sample hub and node live in `examples/telegram/src/`. Smoke scenarios live in `examples/telegram/src/staging/`.
+- The [tutorial](docs/tutorial/README.md) contains the small runnable lessons. The sales demo lives in `examples/sales-report/` and smoke scenarios in `tests/integration/telegram/`.
 
 ## Validation
 
@@ -21,7 +21,7 @@ pnpm --filter @cmd-hub/telegram-example run smoke --suite all
 ```
 
 - Build before focused tests. For example, run `pnpm --filter @cmd-hub/ui-telegram exec jest --runInBand src/__tests__/guided-flow.test.ts`.
-- `test:coverage` runs workspace tests, enforces per-package coverage thresholds and checks dependency declarations. Telegram smoke runs separately with simulated updates and payments.
+- `test:coverage` runs workspace tests including the Markdown tutorial, enforces per-package coverage thresholds and checks dependency declarations. Telegram smoke runs separately with simulated updates and payments.
 - Integration and smoke tests need local MongoDB and gRPC ports. A cold cache may require a MongoDB binary download. Report skipped or failed checks.
 - Test wire changes against a peer without the new capability.
 - For documentation changes, verify relative links and heading anchors. Preserve the [published SDK guide paths](docs/contributing/README.md#maintain-the-guides).
@@ -31,7 +31,7 @@ pnpm --filter @cmd-hub/telegram-example run smoke --suite all
 - Write Markdown in English and terminal examples in Fish. Shell scripts follow their shebang.
 - Use four spaces, single quotes and no trailing semicolons in hand-written TypeScript. Import across workspaces by package name, such as `@cmd-hub/common`.
 - Under `packages/transport/src/grpc/`, edit `protos/*.proto` and regenerate tracked `generated/*.ts` with `pnpm --filter @cmd-hub/transport run gen-proto`. If the bundled compiler is missing, set `CMD_HUB_PROTOC` to the system `protoc` path.
-- Keep `build/`, `coverage/`, `tsconfig.tsbuildinfo`, `.local/`, `.env` and private `config.json` files out of Git. Use `examples/telegram/config.example.json` for shared defaults.
+- Keep `build/`, `coverage/`, `tsconfig.tsbuildinfo`, `.local/`, `.env` and private `config.json` files out of Git. Use `examples/sales-report/config.example.json` for shared defaults.
 
 ## Deployment boundaries
 

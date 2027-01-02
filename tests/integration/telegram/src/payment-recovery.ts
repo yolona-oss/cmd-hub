@@ -1,8 +1,8 @@
+import { yooKassaPayouts } from '@cmd-hub/sales-report-demo'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { BillingLedger, OperatorStatements, OperatorTransfer } from '@cmd-hub/common'
 import { BillingPaymentIntake, OperatorAutoPayout, YooKassaPaymentProvider } from '@cmd-hub/core'
-import { yooKassaPayouts } from '../hub/yookassa-payouts'
 
 export async function verifyPaymentRecovery(ledger: BillingLedger) {
     const order = { id: 'recovery-order', provider: 'yookassa', accountId: 'recovery-owner', credits: 12, amount: { units: 100, currency: 'RUB' } }

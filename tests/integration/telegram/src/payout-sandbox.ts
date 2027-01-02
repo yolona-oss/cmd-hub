@@ -1,11 +1,11 @@
 import 'reflect-metadata'
+import { yooKassaPayouts } from '@cmd-hub/sales-report-demo'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { MongoMemoryReplSet } from 'mongodb-memory-server'
 import type { OperatorTransfer } from '@cmd-hub/common'
 import { configurePayouts, OperatorAutoPayout, operatorSettlementSchema } from '@cmd-hub/core'
 import { MongoOperatorStatements, MongooseStorageConnection } from '@cmd-hub/storage-mongo'
-import { yooKassaPayouts } from '../hub/yookassa-payouts'
 
 async function verify(connection: MongooseStorageConnection) {
     const credentials = {

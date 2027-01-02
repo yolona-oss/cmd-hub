@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [Provisioning CLI](reference/cli.md) · [Troubleshooting](#troubleshooting)
 
-Use this guide to provision one worker for an application you control. The [Telegram starter](../examples/telegram/README.md) creates a disposable local identity and uses insecure loopback connections. Its launcher is for development. For a network deployment, wire the settings below into your own hub and node entry points.
+Use this guide to provision one worker for an application you control. The [sales demo](../examples/sales-report/README.md) creates a disposable local identity and uses insecure loopback connections. Its launcher is for development. For a network deployment, wire the settings below into your own hub and node entry points.
 
 > **Upgrading from v1?** Complete the [identity migration rehearsal](identity-migration.md) before connecting new processes to the database.
 
@@ -77,7 +77,7 @@ Expect `ACTIVE` next to the same ID. This means the hub can admit the node. Conn
 
 ## 4. Configure the hub
 
-Adapt the [hub composition](../examples/telegram/src/hub/app.ts). Attach `MongoStorageMiddleware`, `GridFsStorageMiddleware`, `GrpcServerMiddleware` and `CmdNodeClientMiddleware`. Construct `new GrpcServerMiddleware()` with its default TLS behavior. Attach your UI and [catalog](architecture/access.md). Use these configuration sections in `inlineConfig` or your configuration file, replacing paths, addresses and the database URI. As in the example, use a Zod object for `baseSchema` so the hub can extend it with access and federation settings.
+Adapt the [hub composition](../examples/sales-report/src/hub/app.ts). Attach `MongoStorageMiddleware`, `GridFsStorageMiddleware`, `GrpcServerMiddleware` and `CmdNodeClientMiddleware`. Construct `new GrpcServerMiddleware()` with its default TLS behavior. Attach your UI and [catalog](architecture/access.md). Use these configuration sections in `inlineConfig` or your configuration file, replacing paths, addresses and the database URI. As in the example, use a Zod object for `baseSchema` so the hub can extend it with access and federation settings.
 
 ```json
 {
@@ -129,7 +129,7 @@ Deliver the CA certificate and the worker's own files through a protected channe
 }
 ```
 
-Use the same node ID, name and version in the `CmdNodeApp` constructor. Install `new InvokeServerMiddleware()` and `new HubClientMiddleware()` as in the [node entry point](../examples/telegram/src/node/app.ts), omitting its `insecure` options. Use one node certificate for both directions. If `hub.address` uses an IP, set `hub.tls.serverName` to a DNS name from the hub certificate.
+Use the same node ID, name and version in the `CmdNodeApp` constructor. Install `new InvokeServerMiddleware()` and `new HubClientMiddleware()` as in the [node entry point](../examples/sales-report/src/node/app.ts), omitting its `insecure` options. Use one node certificate for both directions. If `hub.address` uses an IP, set `hub.tls.serverName` to a DNS name from the hub certificate.
 
 ## 6. Verify the deployment
 

@@ -19,7 +19,10 @@ const versions = Object.fromEntries(packages.map(pkg => [pkg.name, pkg.version])
 assert.equal(Object.keys(versions).length, packages.length, 'Duplicate SDK package names')
 assert.equal(new Set(Object.values(versions)).size, 1, 'Expected one SDK version across all packages')
 const filters = packages.flatMap(pkg => ['--filter', './' + pkg.dir])
-const example = json('examples/telegram/package.json')
+const demoDir = 'examples/sales-report'
+const integrationDir = 'tests/integration/telegram'
+const demo = json(demoDir + '/package.json')
+const integration = json(integrationDir + '/package.json')
 const { packageManager } = json('package.json')
 const env = { ...process.env }
 delete env.NODE_PATH
@@ -88,18 +91,31 @@ function pack(dir) {
     }))
 }
 
-function checkInstall(dir, sdk) {
-    // Use only the example's tracked TypeScript, never its credentials or local config.
-    const files = output('git', ['ls-files', 'src'], join(root, 'examples/telegram')).split('\n')
+// Copy only tracked TypeScript, never credentials or local config.
+function copySources(source, dir) {
+    const files = output('git', ['ls-files', 'src'], join(root, source)).split('\n')
     for (const file of files.filter(file => file.endsWith('.ts'))) {
         mkdirSync(dirname(join(dir, file)), { recursive: true })
-        copyFileSync(join(root, 'examples/telegram', file), join(dir, file))
+        copyFileSync(join(root, source, file), join(dir, file))
     }
+}
+
+function checkInstall(dir, sdk) {
+    copySources(integrationDir, dir)
+    copySources(demoDir, join(dir, 'demo'))
+    writeFileSync(join(dir, 'demo/package.json'), JSON.stringify({
+        name: demo.name, private: true, main: demo.main, types: demo.types,
+    }))
+    writeFileSync(join(dir, 'demo/tsconfig.json'), JSON.stringify({
+        extends: '../tsconfig.json',
+        compilerOptions: { rootDir: '.', outDir: 'build', declaration: true },
+        include: ['src/**/*.ts'],
+    }))
     writeFileSync(join(dir, 'package.json'), JSON.stringify({
         name: 'cmd-hub-sdk-check', private: true, packageManager,
-        dependencies: { ...example.dependencies, ...sdk },
+        dependencies: { ...demo.dependencies, ...integration.dependencies, ...sdk, [demo.name]: 'link:./demo' },
         // mongodb-memory-server exposes semver in its public declarations.
-        devDependencies: { ...example.devDependencies, '@types/semver': '^7.8.0' },
+        devDependencies: { ...integration.devDependencies, '@types/semver': '^7.8.0' },
         ...(published ? {} : { pnpm: { overrides: sdk } }),
     }))
     writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({
@@ -133,8 +149,9 @@ function checkInstall(dir, sdk) {
             assert.equal(local.resolve(dep), consumer.resolve(dep), pkg.name + ' loads a second copy of ' + dep)
         }
     }
+    run(process.execPath, ['node_modules/typescript/bin/tsc', '--project', 'demo'], dir)
     run(process.execPath, ['node_modules/typescript/bin/tsc'], dir)
-    run(process.execPath, ['build/src/staging/smoke.js', '--suite', 'telegram-release'], dir)
+    run(process.execPath, ['build/src/smoke.js', '--suite', 'telegram-release'], dir)
 }
 
 const temp = mkdtempSync(join(tmpdir(), 'cmd-hub-sdk-'))

@@ -10,7 +10,7 @@ All seven published `2.0.0` archives matched the reviewed builds byte for byte, 
 
 ## Telegram walkthrough
 
-**No live Telegram bot or client was tested for this release walkthrough.** On 2027-01-01, the local walkthrough used `97ccfdb`. Telegram updates, downloads and Bot API calls were simulated. The smoke scenarios used a local hub, node, gRPC and temporary MongoDB. See the [reproduction checklist](../../examples/telegram/README.md#local-telegram-release-checklist).
+**No live Telegram bot or client was tested for this release walkthrough.** On 2027-01-01, the local walkthrough used `97ccfdb`. Telegram updates, downloads and Bot API calls were simulated. The smoke scenarios used a local hub, node, gRPC and temporary MongoDB. See the [reproduction checklist](../../tests/integration/telegram/README.md#local-telegram-release-checklist).
 
 | Local exercise | Expected | Observed |
 | --- | --- | --- |
@@ -33,11 +33,11 @@ The YooKassa test gateway covered domestic RUB payouts to card tokens and wallet
 | Two payout workers, rotated credentials, gateway replacement and HTTP failures | Simulated payout responses, temporary MongoDB | Retries used the original body and key. Changing the gateway could not take over a reservation. |
 | Wallet settlement and cancellation | YooKassa test gateway, temporary MongoDB | After a simulated lost response, delayed status and failed settlement write, polling the original payout recovered payment. A separate canceled payout returned to manual mode. |
 
-Run the [federation smoke and payout sandbox](../../examples/telegram/README.md#sandbox-verification) separately. The merchant test shop and isolated HTTPS callback remain unverified. The test payout gateway exercises outgoing transfers only.
+Run the [federation smoke and payout sandbox](../../tests/integration/telegram/README.md#sandbox-verification) separately. The merchant test shop and isolated HTTPS callback remain unverified. The test payout gateway exercises outgoing transfers only.
 
 ## Provider reconciliation
 
-**Local testing only.** The [reconciliation fixtures](../../examples/telegram/src/staging/provider-reconciliation.ts) use simulated provider responses with the SDK payment adapters, a temporary MongoDB replica set and a local gRPC node. No live Telegram client, Stars account, YooKassa merchant shop or HTTPS callback was exercised. The earlier payout gateway results above cover outgoing transfers separately.
+**Local testing only.** The [reconciliation fixtures](../../tests/integration/telegram/src/provider-reconciliation.ts) use simulated provider responses with the SDK payment adapters, a temporary MongoDB replica set and a local gRPC node. No live Telegram client, Stars account, YooKassa merchant shop or HTTPS callback was exercised. The earlier payout gateway results above cover outgoing transfers separately.
 
 | Exercise | Environment | Observed result |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ The full reconciliation scenario produced the following totals.
 
 The refund ordering fix requires a verified payment and a matching stored checkout reference. An unmatched refund needs reconciliation and redelivery. A partial return follows the configured review policy. A full return observed before delivery closes the new grant or term within the same transaction. Existing grants and terms remain subject to normal review.
 
-Before enabling a deployment, repeat the [local checklist](../../examples/telegram/README.md#local-provider-reconciliation) against the intended provider test environments with isolated callbacks. Compare receipts, grants, subscription terms, review queues, net revenue and settlement references. Keep unresolved cases open and unverified integrations disabled. Never retry a transfer manually until the original settlement is known.
+Before enabling a deployment, repeat the [local checklist](../../tests/integration/telegram/README.md#local-provider-reconciliation) against the intended provider test environments with isolated callbacks. Compare receipts, grants, subscription terms, review queues, net revenue and settlement references. Keep unresolved cases open and unverified integrations disabled. Never retry a transfer manually until the original settlement is known.
 
 ## Migration rehearsal
 

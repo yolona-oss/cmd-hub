@@ -1,13 +1,9 @@
 import 'reflect-metadata'
+import { applicationProfile, argument, createHub, type HubProfile, provisionNode, withLocalHub } from '@cmd-hub/sales-report-demo'
 import { setTimeout as delay } from 'node:timers/promises'
 import { CAP_BillingLedger, CAP_OperatorStatements, CAP_OperatorTransferProvider, CAP_ManagerRepo, CmdArgumentProxy, accountPrincipalKey, argBranch, requireCap, type BaseUIContext, type FileHandle, type IUI, type ManagerRecord } from '@cmd-hub/common'
 import { CAP_InvocationSessionSeeder, CAP_RemoteCmdInvoker, CmdDispatcher, type CmdHubApp } from '@cmd-hub/core'
 import { TelegramUI } from '@cmd-hub/ui-telegram'
-import { applicationProfile } from '../hub/catalog'
-import { argument } from '../shared/cli'
-import { createHub, type HubProfile } from '../hub/app'
-import { provisionNode } from '../local/provision'
-import { withLocalHub } from '../local/launcher'
 import { verifyPaymentRecovery, verifyPayoutRecovery } from './payment-recovery'
 import { loadScenario, scenarioNames } from './scenarios'
 
@@ -84,6 +80,8 @@ async function smoke(name: string) {
             masters: ['12345'],
         }).useUI(ui)
         if (suite.federationSmoke) installFederationFixtures(hub)
+        // Exercise the demo's normal worker on the default run.
+        const worker = name === 'report-bot' ? undefined : require.resolve('./worker')
         await withLocalHub(hub, async () => {
             const owner = suite.federationSmoke
                 ? await requireCap(hub, CAP_ManagerRepo).signupWithTelegram({ externalId: '12347', name: 'Staging operator' })
@@ -132,7 +130,7 @@ async function smoke(name: string) {
             } else {
                 console.log('Staging smoke passed: the hub and node started and registered.')
             }
-        })
+        }, worker)
     } finally {
         await mongo.stop()
     }
