@@ -1,15 +1,14 @@
+import type { CmdRegistrable } from '@cmd-hub/node'
 import { commands } from './commands'
 import { createNode } from './app'
 import type { NodeIdentity } from '../shared/node-identity'
 
 export interface NodeLaunch {
     identity: NodeIdentity
-    scenario?: string
 }
 
-process.once('message', async ({ identity, scenario }: NodeLaunch) => {
+export async function runWorker(identity: NodeIdentity, registered: readonly CmdRegistrable[]) {
     try {
-        const registered = scenario ? (await import('../staging/scenarios')).loadScenario(scenario).commands : commands
         const node = createNode(identity, registered)
         try {
             await node.Initialize()
@@ -28,4 +27,8 @@ process.once('message', async ({ identity, scenario }: NodeLaunch) => {
         if (process.connected) process.disconnect()
         process.exitCode = 1
     }
-})
+}
+
+if (require.main === module) {
+    process.once('message', ({ identity }: NodeLaunch) => void runWorker(identity, commands))
+}

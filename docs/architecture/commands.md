@@ -2,9 +2,9 @@
 
 [Documentation](../README.md) · [First command](../sdk.md#write-a-command) · [Command and message flow](message-flow.md)
 
-Choose a one-shot for a single request such as greeting a user. Choose a service when users need to interact with a running task or pick up saved state on a later run. The [starter node](../../examples/telegram/src/node/commands.ts) registers both kinds with the same application.
+Choose a one-shot for a single request such as greeting a user. Choose a service when users need to interact with a running task or pick up saved state on a later run. The [starter node](../../examples/sales-report/src/node/commands.ts) registers both kinds with the same application.
 
-| | [Greeting](../../examples/telegram/src/node/starter/greet.ts) | [Counter](../../examples/telegram/src/node/starter/counter.ts) |
+| | [Greeting](../../examples/sales-report/src/node/starter/greet.ts) | [Counter](../../examples/sales-report/src/node/starter/counter.ts) |
 | --- | --- | --- |
 | Declaration | `CmdOneShot(...)` | `@CmdService(...)` on a `BaseCommandService` subclass |
 | Entry point | `invokable(ctx)` | `runWrapper()` |
@@ -28,7 +28,7 @@ The starter replies `Good day, Ada.` Its optional style field extends the simple
 
 ## Follow the counter through two runs
 
-1. Open `/counter` in the [Telegram example](../../examples/telegram/README.md#starter-commands). Select three steps. The handler reads `this.data.args.steps` and starts from `this.data.state.count` or zero.
+1. Open `/counter` in the [sales demo](../../examples/sales-report/README.md#starter-commands). Select three steps. The handler reads `this.data.args.steps` and starts from `this.data.state.count` or zero.
 2. On each step the service awaits `this.setState({ count: ++count })` and emits progress. The hub updates the run panel. Pause and Resume reach `receiveMsg` on the running instance.
 3. Choose Saved count to inspect progress. Stop interrupts the pending delay through `terminateWrapper()`. A later run loads the saved count for the selected session.
 4. Start a second run with the same account and session. A completed first run from zero should resume at three. A different account has its own count.
@@ -42,4 +42,4 @@ The starter replies `Good day, Ada.` Its optional style field extends the simple
 | Reuse selected form answers | [Telegram draft allowlist](../telegram-flows.md#drafts-history-and-presets) | `counter` saves `args/steps` |
 | Resume service state on a different worker | [Hub-managed sessions](../operations/federation.md#share-service-state) | `counter` shares `state.count` |
 
-The [starter profile](../../examples/telegram/src/hub/catalog.ts) configures the last two independently. Keeping the step count in a form does not persist the running total. Keep credentials and temporary document references out of saved answers.
+The [demo profile](../../examples/sales-report/src/hub/catalog.ts) configures the last two independently. Keeping the step count in a form does not persist the running total. Keep credentials and temporary document references out of saved answers.

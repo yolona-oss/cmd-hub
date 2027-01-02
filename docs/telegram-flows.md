@@ -1,6 +1,6 @@
 # Telegram guided flows
 
-[Documentation](README.md) · [Telegram setup](../plugins/ui/telegram/README.md) · [Runnable example](../examples/telegram/README.md)
+[Documentation](README.md) · [Telegram setup](../plugins/ui/telegram/README.md) · [Runnable example](../examples/sales-report/README.md)
 
 Start with [catalog labels](#catalog-labels-and-sections) and [field checks on Review](#advisory-field-checks-on-review). Add [link handling](#paste-a-link-to-open-a-form), [file inputs](#accept-documents-in-a-generated-form) or a [custom flow](#custom-flows) when your command needs them.
 
@@ -209,4 +209,4 @@ Use a staging bot, a test account, and a node that advertises input document sup
 4. Open an active job and return to the menu. Check that the progress panel updates and the final reply arrives separately.
 5. Test the native picker used by the app. Check that Telegram dismisses the temporary keyboard after an answer or Back.
 
-For a local test without credentials, use the [release checklist](../examples/telegram/README.md#local-telegram-release-checklist). See [billing](operations/billing.md) for priced forms and [administration](operations/administration.md) for master commands.
+For a local test without credentials, use the [release checklist](../tests/integration/telegram/README.md#local-telegram-release-checklist). See [billing](operations/billing.md) for priced forms and [administration](operations/administration.md) for master commands.

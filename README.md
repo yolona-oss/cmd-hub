@@ -2,19 +2,13 @@
 
 Build Telegram and web applications that run commands on one or more worker nodes. Define arguments once in TypeScript. The hub uses them to build forms and route requests. The node validates the arguments and runs the command.
 
-**[Documentation](docs/README.md)** · [Install the SDK](docs/sdk.md) · [Telegram example](examples/telegram/README.md) · [v2.0.0 release notes](docs/releases/v2.0.0.md)
+**[Documentation](docs/README.md)** · [Install the SDK](docs/sdk.md) · [Tutorial](docs/tutorial/README.md) · [Examples](examples/README.md) · [v2.0.0 release notes](docs/releases/v2.0.0.md)
 
 ## Try it locally
 
-From a checkout with Node.js 24 and pnpm 10.33.0, run the [local quickstart](docs/README.md#run-a-local-command). No bot token or external database is needed.
+Start with [a greeting in the terminal](docs/tutorial/README.md). The first four steps need only Node.js 24 and pnpm 10.33.0. Continue with a [reading-time bot](docs/tutorial/telegram.md) and a [worker that reads text files](docs/tutorial/text-file-bot.md).
 
-```fish
-pnpm install --frozen-lockfile
-pnpm --filter @cmd-hub/telegram-example... run build
-pnpm --filter @cmd-hub/telegram-example run smoke --suite telegram-release
-```
-
-The test starts a hub, an execution node and temporary MongoDB. It dispatches greetings, checks permissions and runs two counters using simulated Telegram input.
+For a larger application, explore the [Sales Report Bot](examples/sales-report/README.md). To run a hub and worker without a bot token, use the [local integration check](docs/README.md#run-a-local-command).
 
 ## Build an application
 

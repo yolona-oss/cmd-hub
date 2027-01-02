@@ -18,7 +18,7 @@ importers:
         specifier: ^1.4.7
         version: 1.4.7
 
-  examples/telegram:
+  examples/sales-report:
     dependencies:
       '@cmd-hub/common':
         specifier: workspace:*
@@ -48,9 +48,6 @@ importers:
       '@types/node':
         specifier: ^20.0.0
         version: 20.19.43
-      mongodb-memory-server:
-        specifier: ^10.4.3
-        version: 10.4.3(bare-buffer@3.7.3)(socks@2.8.10)
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
@@ -441,6 +438,46 @@ importers:
       ts-jest:
         specifier: ^29.4.9
         version: 29.4.15(@babel/core@7.29.13)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.13))(jest-util@30.5.1)(jest@30.5.2)(typescript@5.9.3)
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+
+  tests/integration/telegram:
+    dependencies:
+      '@cmd-hub/common':
+        specifier: workspace:*
+        version: link:../../../packages/common
+      '@cmd-hub/core':
+        specifier: workspace:*
+        version: link:../../../packages/core
+      '@cmd-hub/node':
+        specifier: workspace:*
+        version: link:../../../packages/node
+      '@cmd-hub/sales-report-demo':
+        specifier: workspace:*
+        version: link:../../../examples/sales-report
+      '@cmd-hub/storage-mongo':
+        specifier: workspace:*
+        version: link:../../../plugins/storage/mongo
+      '@cmd-hub/transport':
+        specifier: workspace:*
+        version: link:../../../packages/transport
+      '@cmd-hub/ui-telegram':
+        specifier: workspace:*
+        version: link:../../../plugins/ui/telegram
+      reflect-metadata:
+        specifier: ^0.2.2
+        version: 0.2.2
+      zod:
+        specifier: ^3.25.76
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^20.0.0
+        version: 20.19.43
+      mongodb-memory-server:
+        specifier: ^10.4.3
+        version: 10.4.3(bare-buffer@3.7.3)(socks@2.8.10)
       typescript:
         specifier: ^5.7.3
         version: 5.9.3

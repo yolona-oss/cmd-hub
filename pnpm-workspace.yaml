@@ -2,4 +2,5 @@ packages:
   - 'packages/*'
   - 'plugins/storage/*'
   - 'plugins/ui/*'
-  - 'examples/telegram'
+  - 'examples/sales-report'
+  - 'tests/integration/telegram'

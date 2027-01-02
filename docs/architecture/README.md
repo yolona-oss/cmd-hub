@@ -37,6 +37,6 @@ A worker can run without the hub database. A legacy service that opens its own s
 
 ## Compose an application
 
-The [hub entry point](../../examples/telegram/src/hub/app.ts) attaches storage, a file backend, the gRPC server, a node client and optional features. The [node entry point](../../examples/telegram/src/node/app.ts) installs the invocation server and registration client and adds commands before initialization. Both examples use loopback settings. Follow [node deployment](../node-deployment.md) for networked use.
+The [hub entry point](../../examples/sales-report/src/hub/app.ts) attaches storage, a file backend, the gRPC server, a node client and optional features. The [node entry point](../../examples/sales-report/src/node/app.ts) installs the invocation server and registration client and adds commands before initialization. Both examples use loopback settings. Follow [node deployment](../node-deployment.md) for networked use.
 
 Middleware provides typed capabilities through the application registry. Initialization runs in phase order from Infrastructure through Storage, Transport, BeforeServices, Services and UI. The node builds its manifest at BeforeServices. When a capability is missing, check both the installed middleware and its phase.

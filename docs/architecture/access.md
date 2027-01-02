@@ -6,7 +6,7 @@ The catalog answers which commands the hub exposes. Access policy determines who
 
 ## Choose a catalog mode
 
-Pass `commandCatalog` to `new CmdHubApp(...)`. This option sits alongside `inlineConfig`. The [example catalog](../../examples/telegram/src/hub/catalog.ts) uses merge mode.
+Pass `commandCatalog` to `new CmdHubApp(...)`. This option sits alongside `inlineConfig`. The [example catalog](../../examples/sales-report/src/hub/catalog.ts) uses merge mode.
 
 | Mode | Admission rule | When to use it |
 | --- | --- | --- |

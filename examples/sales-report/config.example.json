@@ -2,7 +2,7 @@
     "telegramBotToken": "",
     "testerTelegramIds": [],
     "masterTelegramIds": [],
-    "mongoUrl": "mongodb://127.0.0.1:27194/cmdhub_telegram_staging_report?replicaSet=telegram_stage&directConnection=true",
+    "mongoUrl": "mongodb://127.0.0.1:27194/cmdhub_telegram_example_sales?replicaSet=telegram_stage&directConnection=true",
     "hubPort": 27224,
     "uploadPort": 27225,
     "telegramTestEnvironment": false,

@@ -8,13 +8,14 @@ export async function withLocalHub(
     hub: CmdHubApp,
     prepare: () => Promise<NodeLaunch | undefined>,
     work: (child?: ChildProcess) => Promise<void>,
+    workerPath = path.join(__dirname, '../node/worker.js'),
 ): Promise<void> {
     let child: ChildProcess | undefined
     try {
         await hub.Initialize()
         const launch = await prepare()
         if (launch) {
-            child = fork(path.join(__dirname, '../node/worker.js'))
+            child = fork(workerPath)
             await waitForNode(child, launch)
         }
         await hub.run()

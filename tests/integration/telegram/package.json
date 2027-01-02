@@ -4,11 +4,8 @@
     "private": true,
     "scripts": {
         "build": "tsc --build --pretty",
-        "start": "node build/src/hub/index.js",
-        "start:hub": "node build/src/hub/index.js --hub-only",
-        "start:node": "node build/src/node/index.js",
-        "banner": "node build/src/hub/banner.js",
-        "smoke": "node build/src/staging/smoke.js"
+        "smoke": "node build/src/smoke.js",
+        "test": "node check-lessons.mjs"
     },
     "dependencies": {
         "@cmd-hub/common": "workspace:*",
@@ -18,7 +15,8 @@
         "@cmd-hub/transport": "workspace:*",
         "@cmd-hub/ui-telegram": "workspace:*",
         "reflect-metadata": "^0.2.2",
-        "zod": "^3.25.76"
+        "zod": "^3.25.76",
+        "@cmd-hub/sales-report-demo": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "^20.0.0",

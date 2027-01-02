@@ -11,7 +11,7 @@ pnpm run test:coverage
 pnpm --filter @cmd-hub/telegram-example run smoke --suite all
 ```
 
-The [test script](../../scripts/test.sh) runs both CLI test scripts unchanged. It then runs each SDK package’s Jest suite in a separate process with Babel coverage and checks workspace dependency declarations after the suites pass. Use `pnpm run test` for the regular uninstrumented run. The private Telegram example has a separate smoke step.
+The [test script](../../scripts/test.sh) runs both CLI test scripts unchanged. It then runs each SDK package’s Jest suite in a separate process with Babel coverage and checks workspace dependency declarations after the suites pass. Use `pnpm run test` for the regular uninstrumented run. The Telegram harness compiles and runs the tutorial during the workspace tests. Smoke scenarios run separately.
 
 Each covered workspace writes `coverage/coverage-summary.json`. The [workflow](../../.github/workflows/ci.yml) uploads the summaries as one `package-coverage` artifact, preserving workspace paths. A failed package threshold still allows the other packages to produce reports. Inspect the `total` entry for package results and the file entries for gaps.
 
